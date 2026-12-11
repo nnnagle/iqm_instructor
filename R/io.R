@@ -8,11 +8,15 @@ safe_dir_create <- function(path) {
 }
 
 
-# Write character vector as UTF-8, one element per line.
+# Write character vector as UTF-8, one element per line, whatever the session
+# locale. The bytes are written as-is to a binary connection: a connection opened
+# with encoding = "UTF-8" re-encodes from the native encoding, and under a
+# non-UTF-8 locale (e.g. POSIX) that truncated lines at the first non-ASCII
+# character (an em dash in the README title).
 write_lines_utf8 <- function(x, path) {
-  con <- file(path, open = "w", encoding = "UTF-8")
+  con <- file(path, open = "wb")
   on.exit(close(con), add = TRUE)
-  writeLines(x, con = con, useBytes = TRUE)
+  writeLines(enc2utf8(as.character(x)), con = con, useBytes = TRUE)
   invisible(path)
 }
 

@@ -23,6 +23,9 @@
 /labs/**/solution/*.html
 /labs/**/solution/*.pdf
 .quarto/
+# Quarto drops a .gitignore beside each rendered file
+/labs/**/handout/.gitignore
+/labs/**/solution/.gitignore
 
 # OS noise
 .DS_Store

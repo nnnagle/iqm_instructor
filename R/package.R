@@ -92,11 +92,24 @@ emit_handout <- function(qmd_src, dest_dir, out_stem = NULL) {
   quarto <- find_quarto()
   if (nzchar(quarto)) {
     message("Rendering handout with Quarto (", quarto, ") ...")
-    status <- system2(quarto, c("render", shQuote(qmd_src), "--to", "pdf",
-                                "--output", paste0(out_stem, ".pdf"),
-                                "--output-dir", shQuote(normalizePath(dest_dir))))
-    if (status == 0L) return(invisible(dest_dir))
-    warning("Quarto render failed; copying the .qmd source instead.")
+    # Render beside the source, then move the PDF into dest_dir. Quarto does not
+    # reliably honour --output combined with --output-dir (1.6.42 wrote the PDF
+    # outside both, and still exited 0), so neither flag is used, and the PDF's
+    # existence is checked rather than trusting the exit status alone.
+    rendered <- file.path(dirname(qmd_src),
+                          paste0(tools::file_path_sans_ext(basename(qmd_src)), ".pdf"))
+    if (file.exists(rendered)) unlink(rendered)   # never ship a stale render
+    status <- system2(quarto, c("render", shQuote(qmd_src), "--to", "pdf"))
+    if (status == 0L && file.exists(rendered)) {
+      target <- file.path(dest_dir, paste0(out_stem, ".pdf"))
+      if (!file.copy(rendered, target, overwrite = TRUE)) {
+        stop("Could not copy rendered handout to ", target, call. = FALSE)
+      }
+      unlink(rendered)
+      return(invisible(dest_dir))
+    }
+    warning("Quarto render failed or produced no PDF at ", rendered,
+            "; copying the .qmd source instead.")
   } else {
     message("Quarto not found on PATH or in RStudio; copying handout source (.qmd).\n",
             "  Install the Quarto CLI (https://quarto.org) or set QUARTO_PATH to render PDFs.")

@@ -29,8 +29,8 @@ config <- list(
   # ---- Data vintages --------------------------------------------------------
   # NA = auto-detect the latest available vintage. Leave on AUTO only while
   # testing; PIN to integers before a live semester (see header).
-  acs_year   = NA_integer_,
-  tiger_year = NA_integer_,   # defaults to acs_year when NA
+  acs_year   = 2024L,         # ACS 2020-2024 5-year; pinned 2026-12
+  tiger_year = 2024L,         # matches acs_year (NA would default to it)
 
   # ---- Tract geometry source ------------------------------------------------
   # "cb"    = Census cartographic-boundary tracts (generalized, water-clipped):
