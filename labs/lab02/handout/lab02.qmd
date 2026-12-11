@@ -128,8 +128,8 @@ Census variables have codes like `B17001_002`. Do not guess them — look them u
 `load_variables()` downloads the catalogue for a vintage so you can search it:
 
 ```r
-vars <- load_variables(2022, "acs5", cache = TRUE)   # detailed tables (B/C)
-subj <- load_variables(2022, "acs5/subject", cache = TRUE)  # subject tables (S)
+vars <- load_variables(2024, "acs5", cache = TRUE)   # detailed tables (B/C)
+subj <- load_variables(2024, "acs5/subject", cache = TRUE)  # subject tables (S)
 # Try: View(vars) then filter/search for "POVERTY", "VEHICLE", etc.
 ```
 
@@ -168,7 +168,7 @@ acs_vars <- c(
 acs_raw <- get_acs(
   geography = "tract",
   state     = "47",          # Tennessee
-  year      = 2022,          # use your class's pinned vintage
+  year      = 2024,          # use your class's pinned vintage
   survey    = "acs5",
   variables = acs_vars,
   output    = "wide"         # one row per tract, columns end in E (estimate) / M (MOE)

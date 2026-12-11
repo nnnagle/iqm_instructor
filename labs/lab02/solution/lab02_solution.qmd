@@ -32,7 +32,7 @@ library(tidyverse)
 library(tidycensus)
 library(sf)
 
-YEAR         <- 2022                     # <-- pin to class vintage
+YEAR         <- 2024                     # <-- pin to class vintage
 STATE        <- "47"                     # Tennessee
 
 # Health Center Service Delivery and Look-Alike Sites (HRSA/BPHC).
