@@ -1,0 +1,83 @@
+---
+title: "GEOG 415 — Rating v0.1"
+subtitle: "Community Primary Care Priority Rating — Module 2"
+author: "Team: ___"
+date: today
+format:
+  html:
+    toc: true
+    number-sections: true
+  pdf:
+    toc: true
+    number-sections: true
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+<!--
+Fill in each section. This report READS what your rating script saved — it
+does not rebuild the rating — so run your scripts first, in order. The full
+rules live in metadata/scoring_specification.md; here you show and interpret
+the results. Draw each figure in a chunk (reuse your script's plotting code) so
+the report renders from a fresh session.
+-->
+
+```{r setup}
+library(tidyverse)
+library(sf)
+
+rating_v01 <- read_csv("data_processed/rating_v01.csv",
+                       col_types = cols(GEOID = col_character(),
+                                        county_geoid = col_character()))
+sens   <- read_csv("tables/weight_sensitivity.csv", show_col_types = FALSE)
+tracts <- st_read("data_raw/tn_tracts.gpkg", quiet = TRUE)
+rmap   <- tracts |> select(GEOID) |> left_join(rating_v01, by = "GEOID")
+```
+
+# What Rating v0.1 measures
+
+<!-- TODO: 2–3 sentences. The question the rating answers, the indicators in
+it (and their directions), and how to read a score. Point to
+metadata/scoring_specification.md for the exact rules. -->
+
+# The rating map
+
+<!-- TODO: the quintile map, then: where are the priority (top-20%) tracts?
+How many tracts are not rated, and why? -->
+
+# Highest and lowest ten
+
+<!-- TODO: the two tables, then: what kinds of places are these? Flag any whose
+score likely says little about community need (tiny population, group quarters). -->
+
+# Three surprising tracts, decomposed
+
+<!-- TODO: the decomposition figure, then for each tract: which components drive
+its score, and how much confidence does the score deserve? -->
+
+# Sensitivity: one design choice
+
+<!-- TODO: the change you tested and why it is reasonable; the rank correlation;
+how many tracts change quintile and enter/leave the top 20%; the sensitivity
+table (`sens`). Then say plainly: does this choice change WHO is prioritized? -->
+
+```{r sensitivity-table}
+sens
+```
+
+# Is it measuring primary-care need?
+
+<!-- TODO: the poverty and density correlations, and your answer: does the
+rating measure need, or mostly reproduce poverty or rurality? -->
+
+# Need versus access
+
+<!-- TODO: the need-versus-access map and counts. Where are the high-need, far
+tracts? What can the centroid-distance measure not see? -->
+
+# Limitations to carry into Module 3
+
+<!-- TODO: 2–4 bullets. What would make you trust this rating less? (Module 3
+adds the ACS margins of error.) -->

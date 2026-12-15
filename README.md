@@ -69,7 +69,7 @@ Do not commit the key or ship it in a student package.
 ## Build
 
 ```sh
-Rscript build.R          # build all implemented labs (currently lab01)
+Rscript build.R          # build all implemented labs (currently lab01-lab04)
 Rscript build.R lab01    # build one lab
 ```
 
