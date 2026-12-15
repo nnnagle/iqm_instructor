@@ -1,0 +1,8 @@
+# Quarto settings for this project. Do not move or rename this file.
+#
+# Runs the R code in every document from the PROJECT ROOT (the folder with the
+# .Rproj), so a report in report/ uses the same paths as your scripts, e.g.
+# "data_raw/tn_tracts.gpkg". Without it, Quarto runs code from the report's own
+# folder and those paths are not found.
+project:
+  execute-dir: project

@@ -16,6 +16,7 @@ between projects without anything breaking.
 ├── README.md            What the project is; how to run it.
 ├── PROJECT_STRUCTURE.md This file.
 ├── CHANGELOG.md         One short entry per lab: what changed and why.
+├── _quarto.yml          Quarto setting: reports run from the project root.
 ├── data_raw/            Source data, EXACTLY as downloaded. Never edited by hand.
 ├── data_processed/      Data your scripts create. Safe to delete and rebuild.
 ├── R/                   Reusable helper functions you write (not top-level scripts).

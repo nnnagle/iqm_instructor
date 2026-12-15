@@ -51,7 +51,8 @@ manifest <- list(
   root_templates = c(
     "00_setup.R",
     "PROJECT_STRUCTURE.md",   # canonical layout + individual<->team mirror rules
-    "CHANGELOG.md"            # one line per lab: what changed
+    "CHANGELOG.md",           # one line per lab: what changed
+    "_quarto.yml"             # reports run from the project root (same paths as scripts)
     # README.md is generated from templates/README.md with vintages filled in.
   ),
 

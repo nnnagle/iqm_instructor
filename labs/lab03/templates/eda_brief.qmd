@@ -27,7 +27,9 @@ project.
 library(tidyverse)
 library(sf)
 
-d      <- readr::read_csv("data_raw/tn_tract_analysis.csv", show_col_types = FALSE)
+d      <- readr::read_csv("data_raw/tn_tract_analysis.csv", show_col_types = FALSE) |>
+  # IDs are text, not numbers, so they join to the tract geometry (as in Lab 1).
+  mutate(GEOID = as.character(GEOID), county_geoid = as.character(county_geoid))
 tracts <- sf::st_read("data_raw/tn_tracts.gpkg", quiet = TRUE)
 hc     <- sf::st_read("data_raw/tn_health_centers.gpkg", quiet = TRUE)
 # TODO: compute your access measures (dist_nearest_km, n_centers_15km) here and

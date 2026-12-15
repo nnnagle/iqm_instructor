@@ -65,7 +65,11 @@ results are comparable.)
 library(tidyverse)
 library(sf)
 
-d <- read_csv("data_raw/tn_tract_analysis.csv")
+d <- read_csv("data_raw/tn_tract_analysis.csv") |>
+  # read_csv() guesses the all-digit IDs are numbers; make them text again
+  # (as in Lab 1) so they join to the tract geometry.
+  mutate(GEOID = as.character(GEOID),
+         county_geoid = as.character(county_geoid))
 glimpse(d)
 ```
 
@@ -264,16 +268,6 @@ more or less variable depending on the size of the unit you measure it on. A
 
 Compare that to the **wrong** aggregation, to see how far off averaging rates can
 be:
-
-```r
-wrong <- d |>
-  group_by(county_geoid) |>
-  summarise(poverty_rate_avg = mean(poverty_rate, na.rm = TRUE))
-
-county |> left_join(wrong, by = "county_geoid")
-```
-
-Compare that to the **wrong** way, and see how far apart they can be:
 
 ```r
 wrong <- d |>

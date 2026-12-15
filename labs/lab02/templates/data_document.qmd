@@ -31,7 +31,9 @@ library(tidyverse)
 library(sf)
 
 # Read the data you produced in Lab 2. Adjust paths/names to match your scripts.
-acs    <- readr::read_csv("data_processed/analytic_v1.csv", show_col_types = FALSE)
+acs    <- readr::read_csv("data_processed/analytic_v1.csv", show_col_types = FALSE) |>
+  # IDs are text, not numbers, so they join to the tract geometry (as in Lab 1).
+  mutate(GEOID = as.character(GEOID))
 tracts <- sf::st_read("data_raw/tn_tracts.gpkg", quiet = TRUE)
 ```
 

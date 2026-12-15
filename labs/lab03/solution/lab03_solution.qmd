@@ -22,7 +22,8 @@ has both files in data_raw/.
 library(tidyverse)
 library(sf)
 
-d      <- readr::read_csv("data_raw/tn_tract_analysis.csv", show_col_types = FALSE)
+d      <- readr::read_csv("data_raw/tn_tract_analysis.csv", show_col_types = FALSE) |>
+  mutate(GEOID = as.character(GEOID), county_geoid = as.character(county_geoid))
 tracts <- sf::st_read("data_raw/tn_tracts.gpkg", quiet = TRUE)
 hc     <- sf::st_read("data_raw/tn_health_centers.gpkg", quiet = TRUE)
 

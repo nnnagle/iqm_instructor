@@ -51,7 +51,11 @@ Same drag-in workflow as Labs 2 and 3. This week's `project_files.zip` contains:
 - `R/score_tracts.R` — a short, commented function that turns percentiles into
   a score (we read it together below),
 - `metadata/scoring_specification.md` — your scoring specification skeleton,
-- `report/rating_report.qmd` — your Rating v0.1 report skeleton.
+- `report/rating_report.qmd` — your Rating v0.1 report skeleton,
+- `_quarto.yml` — a one-line Quarto setting. It goes in the **top folder** of
+  your project, next to `GEOG415_Project.Rproj` (replace it if you already have
+  one). It makes reports in `report/` run their code from the project root, so
+  they can use the same paths as your scripts, like `"data_raw/tn_tracts.gpkg"`.
 
 There is **no new data** this week. You build the rating from files you already
 have: `data_raw/tn_tract_analysis.csv`, `data_raw/tn_tracts.gpkg`, and

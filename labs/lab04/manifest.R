@@ -19,6 +19,9 @@ manifest <- list(
   # path RELATIVE TO THE PROJECT ROOT (value = source under this lab folder).
   project_files = c(
     "R/score_tracts.R"                  = "templates/score_tracts.R",
+    # Quarto project file (single source: the Lab 1 starter template). Shipped
+    # here so projects started before it existed can render report/*.qmd.
+    "_quarto.yml"                       = "../lab01/templates/_quarto.yml",
     "metadata/scoring_specification.md" = "templates/scoring_specification.md",
     "report/rating_report.qmd"          = "templates/rating_report.qmd"
   )
