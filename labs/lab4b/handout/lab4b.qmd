@@ -1,0 +1,485 @@
+---
+title: "GEOG 415 — Lab 4B"
+subtitle: "Build a modest multiple regression"
+format:
+  pdf:
+    toc: true
+    number-sections: true
+    geometry: margin=1in
+  html:
+    toc: true
+    number-sections: true
+execute:
+  eval: false
+  echo: true
+---
+
+# Where this lab fits
+
+In Lab 4A your simple model, Model 1, described your outcome with one predictor,
+the rating score. Its residual map showed where it fails, and you named one or
+two **missing processes**: things that vary from place to place, affect the
+outcome, and are not in the rating.
+
+In this lab you test those ideas. You add a few predictors to the model, chosen
+to match the missing processes, and ask three questions:
+
+1. **Does the rating's relationship with the outcome change** once the new
+   predictors are taken into account?
+2. **Does the model describe the outcome better**, and where?
+3. **Do the errors still cluster?** You will measure the clustering with a
+   statistic, Moran's I, for both models.
+
+Three rules for the whole lab:
+
+- **A few predictors, each with a reason.** Every predictor must test an idea you
+  wrote down before fitting. Adding variables until the fit looks good is not
+  modeling.
+- **Coefficients are conditional.** In a model with several predictors, each
+  coefficient describes differences *holding the other predictors fixed*. Say so
+  every time.
+- **A better fit is not a better rating.** A model that describes the outcome
+  well tells you about the outcome. Whether the rating is a good measure of need
+  for primary care is a separate question.
+
+## Discuss first (before any code)
+
+With your team, write one sentence each:
+
+1. Model 1 says tracts scoring 10 points higher have about 1.2 points more of an
+   outcome. A second model adds the share of residents aged 65 and over, and the
+   rating's coefficient stays about the same. What does that tell you? What if
+   it had dropped to nearly zero?
+2. A model with more predictors almost always has a higher $R^2$. Why is that
+   not, on its own, a reason to prefer it?
+
+# Add this week's files to your project
+
+Same drag-in workflow as before. This week's `project_files.zip` contains:
+
+- `R/spatial_tools.R` — one commented function, `moran_residuals()`, that
+  measures how much a model's residuals cluster on the map. Read it with your
+  team before you use it.
+- `metadata/model_card.md` — a template for your **model card**, a one-page
+  plain-language description of Model 2 (explained near the end of this lab).
+
+`moran_residuals()` uses the **spdep** package. Install it once (in the Console,
+not in your script):
+
+```r
+install.packages("spdep")
+```
+
+This lab uses no new data. You finish the Module 4 report you started in Lab 4A.
+Do the work in a new numbered script, the next in your run order, e.g.
+`08_model2.R`.
+
+# Set up
+
+```r
+library(tidyverse)
+library(sf)
+library(broom)
+
+source("R/spatial_tools.R")
+
+ids <- cols(GEOID = col_character(), county_geoid = col_character())
+
+rating_v01 <- read_csv("data_processed/rating_v01.csv", col_types = ids)
+places     <- read_csv("data_raw/tn_places_tract.csv",
+                       col_types = cols(GEOID = col_character()))
+d          <- read_csv("data_raw/tn_tract_analysis.csv", col_types = ids)
+metro      <- read_csv("data_raw/tn_county_metro.csv",
+                       col_types = cols(county_geoid = col_character()))
+tracts     <- st_read("data_raw/tn_tracts.gpkg")
+
+m1 <- readRDS("data_processed/model1.rds")   # your Model 1 from Lab 4A
+```
+
+Build the model table: your outcome, the score, and the three candidate
+predictors.
+
+```r
+outcome <- "DIABETES"   # EXAMPLE ONLY: YOUR team's outcome
+
+land <- tracts |>
+  st_drop_geometry() |>
+  select(GEOID, land_area_m2)
+
+dat <- places |>
+  filter(measureid == outcome) |>
+  select(GEOID, value) |>
+  inner_join(select(rating_v01, GEOID, tract_name, county_geoid,
+                    total_population, score),
+             by = "GEOID") |>
+  filter(!is.na(score)) |>
+  left_join(select(d, GEOID, age65_pct), by = "GEOID") |>
+  left_join(land, by = "GEOID") |>
+  left_join(select(metro, county_geoid, metro_status), by = "county_geoid") |>
+  mutate(density = total_population / (land_area_m2 / 1e6))   # people per square km
+
+nrow(dat)
+summary(select(dat, age65_pct, density))
+```
+
+Check that `nrow(dat)` is the same as the number of tracts in Model 1
+(`nobs(m1)`). If a predictor is missing for some tracts, `lm()` silently drops
+those tracts, and two models fitted to different tracts cannot be compared.
+
+# Choose your predictors
+
+Your team chooses **one to three** predictors from this menu. Each must match a
+missing process you named in Lab 4A.
+
+| Predictor | What it measures | Source | Level |
+|-----------|------------------|--------|-------|
+| `age65_pct` | Percent of residents aged 65 and over | ACS 2020–2024 | Tract |
+| `density` | People per square kilometer of land: a rough measure of how urban or rural a tract is | ACS 2020–2024 population; 2024 tract land area | Tract |
+| `metro_status` | Metropolitan, Micropolitan, or Outside any CBSA | OMB July 2023 delineation | **County**: every tract in a county gets the same value |
+
+Before fitting anything, write in your report's Part B (see the end of this
+handout), for each predictor:
+
+- which missing process it stands for, and why;
+- the **direction** you expect its coefficient to have, and why;
+- for `age65_pct`: whether your rating already contains it. If it does, the
+  score includes age as one input among several; adding it separately asks
+  whether age matters *more* than its share of the score.
+
+The example below uses `age65_pct` and `density`. Your choice may differ.
+
+# Look first, and one transformation
+
+Look at each predictor's distribution before putting it in a model:
+
+```r
+ggplot(dat, aes(x = density)) +
+  geom_histogram(bins = 50) +
+  labs(x = "People per square km") +
+  theme_minimal()
+```
+
+Density is extremely **skewed**: most tracts have low densities, and a few city
+tracts have densities hundreds of times higher. A straight line in density would
+be pulled around by those few tracts, and would say that going from 10 to 110
+people per km² matters as much as going from 5,000 to 5,100.
+
+A **log transformation** fixes this. The base-10 logarithm turns a *tenfold*
+change into a change of 1: 10 people per km² becomes 1, 100 becomes 2, 1,000
+becomes 3. Equal steps in `log_density` are equal *ratios* of density.
+
+```r
+dat <- dat |> mutate(log_density = log10(density))
+
+ggplot(dat, aes(x = log_density)) +
+  geom_histogram(bins = 50) +
+  labs(x = "log10(people per square km)") +
+  theme_minimal()
+
+ggplot(dat, aes(x = log_density, y = value)) +
+  geom_point(alpha = 0.3, size = 0.8) +
+  geom_smooth(method = "loess", formula = y ~ x, se = FALSE, color = "orange") +
+  labs(x = "log10(people per square km)",
+       y = paste0(outcome, " (% of adults)")) +
+  theme_minimal()
+```
+
+Is `log_density` closer to symmetric? Does the outcome change with it in a
+roughly straight line? Use `log_density`, not `density`, if you include density.
+(A density of 0 has no logarithm. No rated tract has zero population, so this
+does not arise here, but check `min(dat$density)`.)
+
+Look at `age65_pct` the same way. It needs no transformation if its histogram is
+not strongly skewed.
+
+# Fit Model 2
+
+Add your predictors with `+`:
+
+```r
+m2 <- lm(value ~ score + age65_pct + log_density, data = dat)   # EXAMPLE predictors
+
+coefs2 <- tidy(m2, conf.int = TRUE)
+coefs2
+glance(m2) |> select(r.squared, adj.r.squared, sigma, nobs)
+```
+
+## Interpret the coefficients conditionally
+
+Each slope now describes differences between tracts that are **alike on the
+other predictors**. For the example:
+
+- `score`: among tracts with the same share of older residents and the same
+  density, tracts that score 10 points higher have, on average, `10 * estimate`
+  points more of the outcome.
+- `age65_pct`: among tracts with the same score and density, tracts with one
+  percentage point more residents aged 65+ have, on average, `estimate` points
+  more of the outcome.
+- `log_density`: among tracts with the same score and age share, a tract ten
+  times as dense has, on average, `estimate` points more (or less, if negative)
+  of the outcome.
+
+Write each of your coefficients as a sentence like these, with its confidence
+interval. "Holding the others fixed" is a statement about comparing tracts in
+the data. It does not mean anyone could change one predictor while keeping the
+others the same.
+
+If you used `metro_status`, R turns it into **indicator** variables. One
+category, the **reference** (here "Metropolitan", first in alphabetical order),
+has no row in the table. Each other row is the difference between that category
+and the reference, holding the other predictors fixed.
+
+## Compare with Model 1
+
+Did the rating's coefficient change once the new predictors were added?
+
+```r
+bind_rows(
+  tidy(m1, conf.int = TRUE) |> mutate(model = "Model 1"),
+  coefs2 |> mutate(model = "Model 2")
+) |>
+  filter(term == "score") |>
+  mutate(per_10 = 10 * estimate, ci_low_10 = 10 * conf.low, ci_high_10 = 10 * conf.high) |>
+  select(model, per_10, ci_low_10, ci_high_10)
+```
+
+- **If it barely moved,** the score's relationship with the outcome is not
+  explained by the new predictors: tracts that differ in score differ in the
+  outcome about as much whether or not they also differ in age or density.
+- **If it shrank a lot,** part of what Model 1 credited to the score went with
+  the new predictors: higher-scoring tracts also tended to differ in age or
+  density, and that difference accounted for some of the outcome.
+- **If it grew,** the new predictors were hiding part of the score's
+  relationship.
+
+Do the same for one new predictor: fit it alone (`lm(value ~ age65_pct, data =
+dat)`) and compare its slope with its slope in Model 2. A predictor's relationship
+with the outcome can look quite different on its own and alongside others. That
+was the idea of confounding in Module 2.
+
+# Compare the fit
+
+`r.squared` always rises when a predictor is added, even a useless one.
+**Adjusted $R^2$** (`adj.r.squared`) subtracts a penalty for each predictor, so
+it can fall when a new predictor adds little. **Sigma** is
+the typical size of a residual, in the outcome's units: it tells you how far off
+the model typically is for one tract.
+
+```r
+model_comparison <- bind_rows(
+  glance(m1) |> mutate(model = "Model 1", predictors = "score"),
+  glance(m2) |> mutate(model = "Model 2",
+                       predictors = "score + age65_pct + log_density")   # EXAMPLE
+) |>
+  select(model, predictors, nobs, r.squared, adj.r.squared, sigma)
+
+model_comparison
+```
+
+How much better does Model 2 describe the outcome? Is the improvement large
+compared with what Model 1 already did?
+
+# Diagnostics for Model 2
+
+```r
+png("figures/model2_diagnostics.png", width = 9, height = 8, units = "in", res = 200)
+par(mfrow = c(2, 2))
+plot(m2)
+dev.off()
+```
+
+Read them as in Lab 4A, plot by plot. Then compare with Model 1's diagnostics:
+did the new predictors fix any problem (the bend, the fan shape, the heavy
+tails), make one worse, or leave them as they were?
+
+# Where does Model 2 still fail?
+
+## Map the residuals
+
+```r
+res2 <- augment(m2, data = dat)
+
+tracts |>
+  select(GEOID) |>
+  left_join(select(res2, GEOID, .resid), by = "GEOID") |>
+  ggplot() +
+  geom_sf(aes(fill = .resid), color = NA) +
+  scale_fill_gradient2(low = "#2166ac", mid = "grey95", high = "#b2182b",
+                       midpoint = 0, na.value = "grey60",
+                       name = "Residual\n(points)") +
+  labs(title = paste("Model 2 residuals:", outcome)) +
+  theme_void()
+
+ggsave("figures/model2_residual_map.png", width = 9, height = 5, dpi = 300,
+       bg = "white")
+```
+
+Put it next to your Model 1 residual map (`figures/model1_residual_map.png`).
+Did the clusters you saw in Lab 4A shrink, move, or stay? Check the places you
+investigated in Lab 4A:
+
+```r
+res1 <- read_csv("data_processed/model1_residuals.csv", col_types = ids)
+
+res1 |>
+  select(GEOID, tract_name, resid_model1 = .resid) |>
+  left_join(select(res2, GEOID, resid_model2 = .resid), by = "GEOID") |>
+  slice_max(abs(resid_model1), n = 10)
+```
+
+And the averages by metro status, for both models:
+
+```r
+res2 |>
+  left_join(select(res1, GEOID, resid_model1 = .resid), by = "GEOID") |>
+  group_by(metro_status) |>
+  summarise(n = n(),
+            mean_resid_model1 = mean(resid_model1),
+            mean_resid_model2 = mean(.resid))
+```
+
+## Measure the clustering: Moran's I
+
+A map shows clustering; **Moran's I** measures it. For every tract it compares
+the tract's residual with the average residual of its **neighbors** (the tracts
+that touch it). If high residuals sit next to high ones and low next to low,
+Moran's I is positive. If residuals are scattered with no pattern, it is close
+to 0. Its largest possible value depends on the map, but values well above 0
+mean strong clustering.
+
+Moran's I is not only for residuals: compute it for the outcome itself, too, to
+see how clustered the outcome is before any model.
+
+```r
+moran_outcome <- moran_residuals(dat, tracts, resid = "value")
+moran_m1      <- moran_residuals(res1, tracts)
+moran_m2      <- moran_residuals(res2, tracts)
+
+bind_rows(outcome = moran_outcome, model1 = moran_m1, model2 = moran_m2,
+          .id = "what")
+```
+
+The p-value tests whether the clustering could be chance, if there were no
+spatial pattern. With this many tracts, any clear pattern will be
+"significant". As in Module 3, the size of Moran's I matters more than its
+p-value.
+
+Answer, in writing:
+
+1. How much does Model 1 reduce the clustering of the outcome? How much more does
+   Model 2 reduce it?
+2. If the residuals still cluster, what does that mean for the standard errors
+   and confidence intervals of Model 2's coefficients (recall Labs 3B and 4A)?
+3. What could still be missing? Part of the clustering may come from processes
+   none of the menu's predictors captures. Part may come from how the PLACES
+   estimates themselves are produced, which these data cannot separate. Say
+   which possibilities your team thinks most likely, and what data would be
+   needed to check them.
+
+# Save the models and the comparison
+
+```r
+saveRDS(m2, "data_processed/model2.rds")
+
+write_csv(coefs2, "tables/model2_coefficients.csv")
+
+model2_residuals <- res2 |>
+  select(GEOID, tract_name, county_geoid, score, value, .fitted, .resid,
+         .std.resid, .hat, .cooksd) |>
+  mutate(outcome = outcome)
+write_csv(model2_residuals, "data_processed/model2_residuals.csv")
+
+model_comparison <- model_comparison |>
+  mutate(score_per_10 = 10 * c(coef(m1)[["score"]], coef(m2)[["score"]]),
+         moran_i = c(moran_m1$moran_i, moran_m2$moran_i))
+write_csv(model_comparison, "tables/model_comparison.csv")
+```
+
+# Write the model card
+
+Open `metadata/model_card.md`. A **model card** is a short, standard description
+of a model for people who will use its results without reading its code: what it
+is for, what goes in, how well it works, and how it should and should not be
+used. The idea was proposed for machine-learning models by Mitchell and
+colleagues ("Model Cards for Model Reporting", 2019); ours is a simplified
+version for a regression.
+
+Fill in every blank, for **Model 2**. Its numbers must match your saved tables.
+The "Inappropriate uses" section matters most: think about how someone who
+trusts the numbers could misuse them.
+
+# Finish the report
+
+Open `report/model_report.qmd`. Revise Part A if your thinking has changed. Then
+replace the Part B comment with these sections, reading your saved files with a
+chunk at the start of Part B:
+
+```r
+m2               <- readRDS("data_processed/model2.rds")
+coefs2           <- read_csv("tables/model2_coefficients.csv")
+model_comparison <- read_csv("tables/model_comparison.csv")
+model2_residuals <- read_csv("data_processed/model2_residuals.csv", col_types = ids)
+```
+
+1. **Model 2: the predictors and why.** Each predictor, the missing process it
+   stands for, its expected direction (written before fitting), and the
+   log transformation with the reason for it.
+2. **Model 2 results.** The coefficient table; each coefficient as a conditional
+   sentence with its interval; the score's coefficient in Model 1 and Model 2,
+   and what the change (or lack of change) means.
+3. **Comparing the models.** The comparison table; $R^2$, adjusted $R^2$ and
+   sigma in words; the diagnostics compared.
+4. **Do the errors still cluster?** Both residual maps (or Model 2's, with
+   reference to Part A); Moran's I for the outcome, Model 1 and Model 2; what
+   the remaining clustering means for the intervals; what might still be
+   missing.
+5. **What the models can and cannot tell a user of the rating.** One paragraph.
+
+Here is a **model paragraph** for section 2, written for the course's example
+rating and the stroke outcome (not on your list). Your numbers will differ. Do
+not copy its wording.
+
+> *Example (course rating, stroke).* Adding the share of residents aged 65 and
+> over and log population density barely changes the rating's coefficient: among
+> tracts with the same age share and density, tracts that score 10 points higher
+> have, on average, 0.45 percentage points more adults with a stroke history
+> (95% CI 0.43 to 0.47), the same as in Model 1. So the rating's relationship
+> with stroke is not explained by age or density. Age has its own clear
+> relationship: among tracts with the same score and density, tracts with 10
+> percentage points more residents aged 65+ have, on average, 0.53 points more
+> stroke (95% CI 0.46 to 0.60). These are comparisons between tracts; they do not say what would
+> happen to stroke if a tract's population aged or grew denser.
+
+Update the **limitations table** with at least one row from this lab, and the
+**purpose** and **reproducibility note** so they cover both labs.
+
+# Reproducibility check
+
+Restart R and run your scripts in order from the top. Your Model 2 script must
+rebuild `data_processed/model2.rds`, `data_processed/model2_residuals.csv`,
+`tables/model2_coefficients.csv`, `tables/model_comparison.csv` and the two
+figures, with no manual steps. Render the report. Add a `CHANGELOG.md` line for
+Lab 4B.
+
+# What to turn in: the Module 4 assignment
+
+Module 4 has **one** assignment, the **Model & Geographic Diagnostics Report**,
+turned in now, at the end of Lab 4B. Submit everything from both Module 4 labs
+together.
+
+- **`report/model_report.qmd`**, rendered — Parts A and B, the limitations
+  table, the purpose and the reproducibility note.
+- **`metadata/model_card.md`** — complete, for Model 2.
+- **From Lab 4A:** `data_processed/model1.rds`,
+  `data_processed/model1_residuals.csv`, `tables/model1_coefficients.csv`, and
+  `figures/model1_scatter.png`, `model1_diagnostics.png`,
+  `model1_residual_map.png`.
+- **From Lab 4B:** `data_processed/model2.rds`,
+  `data_processed/model2_residuals.csv`, `tables/model2_coefficients.csv`,
+  `tables/model_comparison.csv`, and `figures/model2_diagnostics.png`,
+  `model2_residual_map.png`.
+- All scripts, running in order from a fresh session.
+
+In Module 5 the question changes from *describing* the outcome to *predicting*
+it: which tracts are likely to have the highest burden, and how often would such
+a prediction be wrong?

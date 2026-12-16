@@ -94,5 +94,13 @@ follows these where the documents disagree.
   saved for Module 6. Moran's I, multiple regression, transformations and the
   model card are in 4B. The Module 4 report template
   (`report/model_report.qmd`) ships in 4A, with worked examples on a stroke
-  model the template fits from the team's own rating. The protocol-only AI
-  stage goes in 4B or 5A, whichever is lighter.
+  model the template fits from the team's own rating.
+- **Lab 4B multiple regression:** teams add one to three predictors from a fixed
+  menu already in their files (share aged 65+, population density, county metro
+  status), each tied to a missing process named in 4A. The one taught
+  transformation is log10 of density (motivated by its skew). Moran's I uses a
+  provided function, `moran_residuals()` (spdep, queen contiguity,
+  row-standardized weights), which joins residuals to tracts by GEOID. The
+  model card is `metadata/model_card.md`. Module 4 is turned in after 4B.
+- **The protocol-only AI stage goes in Lab 5A**, not 4B (4B was already full);
+  check against 5A's workload when it is drafted.
