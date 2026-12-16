@@ -58,6 +58,7 @@ moe_proportion <- function(num, num_moe, den, den_moe) {
 #                a column <indicator> (the estimate) and <indicator>_se (its
 #                standard error). Put EVERY indicator on the 0-1 proportion
 #                scale first (see the handout); draws are kept inside 0-1.
+#                Every tract with an estimate must have a standard error.
 #   weights      the same named weight vector you gave score_tracts().
 #   max_missing  the same missing-data rule you used for Rating v0.1.
 #   n_draws      how many simulated versions of the data to score.
@@ -80,46 +81,34 @@ moe_proportion <- function(num, num_moe, den, den_moe) {
 # ------------------------------------------------------------------------------
 simulate_rating <- function(inputs, weights, max_missing = 0,
                             n_draws = 500, seed = 415) {
-  ind <- names(weights)
-  stopifnot(all(ind %in% names(inputs)),
-            all(paste0(ind, "_se") %in% names(inputs)))
+  set.seed(seed)      # the same random numbers every run, so results reproduce
+  results <- list()   # will hold one small table per draw
 
-  # A tract with an estimate but no standard error cannot be simulated.
-  for (v in ind) {
-    if (any(!is.na(inputs[[v]]) & is.na(inputs[[paste0(v, "_se")]]))) {
-      stop("Some tracts have an estimate of ", v, " but no standard error.")
-    }
-  }
-
-  set.seed(seed)
-  n <- nrow(inputs)
-  priority <- matrix(NA, n, n_draws)   # one row per tract, one column per draw
-  rank     <- matrix(NA, n, n_draws)
-
-  for (k in seq_len(n_draws)) {
+  for (k in 1:n_draws) {
     draw <- select(inputs, GEOID)
 
-    for (v in ind) {
-      # One random value per tract: estimate + Normal noise with SD = its SE,
-      # kept inside the 0-1 range.
-      # (A missing estimate stays missing; its missing SE is treated as 0 so
-      # rnorm() does not warn.)
-      x <- inputs[[v]] + rnorm(n, mean = 0, sd = coalesce(inputs[[paste0(v, "_se")]], 0))
-      draw[[v]] <- 100 * percent_rank(pmin(pmax(x, 0), 1))   # to percentiles, as in Lab 2B
+    # Make one noisy version of each indicator.
+    for (v in names(weights)) {
+      est <- inputs[[v]]                      # the published estimates
+      se  <- inputs[[paste0(v, "_se")]]       # their standard errors
+      se  <- coalesce(se, 0)                  # missing estimate: no SE; 0 avoids a warning
+      x   <- est + rnorm(length(est), mean = 0, sd = se)   # estimate + random noise
+      x   <- pmin(pmax(x, 0), 1)              # keep every value between 0 and 1
+      draw[[v]] <- 100 * percent_rank(x)      # to percentiles, as in Lab 2B
     }
 
-    # Score this version of the data exactly the way Rating v0.1 was scored.
+    # Score this version of the data exactly the way Rating v0.1 was scored,
+    # and keep each tract's rank and priority flag.
     s <- score_tracts(draw, weights, max_missing = max_missing)
-    s <- s[match(inputs$GEOID, s$GEOID), ]   # keep tracts in the same order
-    priority[, k] <- s$priority
-    rank[, k]     <- s$rank
+    results[[k]] <- select(s, GEOID, rank, priority)
   }
 
-  tibble(
-    GEOID          = inputs$GEOID,
-    share_priority = rowMeans(priority),
-    rank_median    = apply(rank, 1, median),
-    rank_lo        = apply(rank, 1, quantile, probs = 0.05, na.rm = TRUE, names = FALSE),
-    rank_hi        = apply(rank, 1, quantile, probs = 0.95, na.rm = TRUE, names = FALSE)
-  )   # unrated tracts are NA in every draw, so all four columns are NA for them
+  # Stack the draws (one row per tract per draw) and summarise each tract.
+  # Unrated tracts are NA in every draw, so their summaries are NA too.
+  bind_rows(results) |>
+    group_by(GEOID) |>
+    summarise(share_priority = mean(priority),
+              rank_median    = median(rank),
+              rank_lo        = quantile(rank, 0.05, na.rm = TRUE),
+              rank_hi        = quantile(rank, 0.95, na.rm = TRUE))
 }

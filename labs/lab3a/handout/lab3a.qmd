@@ -90,15 +90,15 @@ metro      <- read_csv("data_raw/tn_county_metro.csv",
 tracts     <- st_read("data_raw/tn_tracts.gpkg")
 ```
 
-Your Rating v0.1 file already records which indicators you kept: they are the
-columns ending in `_pctl`. Recover them, and copy your missing-data rule from
-your Lab 2B rating script:
+Copy two lines from your Lab 2B rating script: the indicators your team kept,
+and your missing-data rule.
 
 ```r
-kept <- sub("_pctl$", "", grep("_pctl$", names(rating_v01), value = TRUE))
-kept
+# EXAMPLE ONLY: copy YOUR team's lines from your Lab 2B script
+kept <- c("poverty_rate", "novehicle_rate", "uninsured_pct", "disability_pct")
+max_missing <- 0
 
-max_missing <- 0   # copy the value your team used for Rating v0.1
+names(rating_v01)   # the _pctl columns should match `kept`
 ```
 
 # What a margin of error says
@@ -210,29 +210,33 @@ $$
 $$
 
 A CV of 0.25 means the standard error is a quarter of the estimate itself.
-Compute it for all five candidate indicators, in one long table with one row per
-tract × indicator:
+Compute it for all five candidate indicators. Each line is the same recipe:
+SE = MOE / 1.645, then divide by the estimate.
 
 ```r
-all5 <- c("poverty_rate", "novehicle_rate", "uninsured_pct", "age65_pct", "disability_pct")
+u <- u |>
+  mutate(
+    poverty_rate_cv   = (poverty_rate_moe / 1.645)   / poverty_rate,
+    novehicle_rate_cv = (novehicle_rate_moe / 1.645) / novehicle_rate,
+    uninsured_pct_cv  = (uninsured_pct_moe / 1.645)  / uninsured_pct,
+    age65_pct_cv      = (age65_pct_moe / 1.645)      / age65_pct,
+    disability_pct_cv = (disability_pct_moe / 1.645) / disability_pct
+  )
+```
 
-unc_long <- u |>
-  select(GEOID, county_geoid, total_population,
-         all_of(all5), all_of(paste0(all5, "_moe"))) |>
-  rename_with(~ paste0(.x, "_est"), all_of(all5)) |>
-  # Split names like "poverty_rate_est" / "poverty_rate_moe" into the indicator
-  # and the kind of value; ".value" makes est and moe their own columns.
-  pivot_longer(-c(GEOID, county_geoid, total_population),
-               names_to = c("indicator", ".value"),
-               names_pattern = "(.*)_(est|moe)") |>
-  mutate(se = moe / 1.645,
-         cv = se / est)
+To compare the indicators, put the five CV columns in one long table (one row
+per tract and indicator), as you did with percentiles in Lab 2B:
 
-unc_long |>
+```r
+cv_long <- u |>
+  select(GEOID, county_geoid, total_population, ends_with("_cv")) |>
+  pivot_longer(ends_with("_cv"), names_to = "indicator", values_to = "cv")
+
+cv_long |>
   group_by(indicator) |>
-  summarise(median_cv = median(cv[is.finite(cv)], na.rm = TRUE),
+  summarise(median_cv    = median(cv, na.rm = TRUE),
             cv_undefined = sum(is.infinite(cv)),   # estimate is exactly 0
-            missing = sum(is.na(est)))
+            missing      = sum(is.na(cv)))
 ```
 
 Which indicators are most and least reliable at the tract level? Is that what you
@@ -249,8 +253,8 @@ on it:
   "the sample found none", not "there are none".
 
   ```r
-  unc_long |> filter(is.infinite(cv)) |> count(indicator)
-  unc_long |> filter(is.infinite(cv)) |> arrange(total_population) |> head()
+  cv_long |> filter(is.infinite(cv)) |> count(indicator)
+  cv_long |> filter(is.infinite(cv)) |> arrange(total_population) |> head()
   ```
 
 - **A small estimate.** A rare characteristic has a small estimate, so even a
@@ -271,45 +275,48 @@ Choose **one** of your kept indicators — ideally the least reliable one — an
 make two maps of it: the estimate, and its CV. Keep them as two maps: a single
 map that blends value and reliability is hard to read correctly.
 
+The example below maps the no-vehicle rate. To map one of **your** kept
+indicators instead, replace `novehicle_rate` and `novehicle_rate_cv` (and the
+titles) with its column names.
+
 ```r
-show <- "novehicle_rate"   # EXAMPLE ONLY: one of YOUR kept indicators
-
-show_map <- tracts |>
+umap <- tracts |>
   select(GEOID) |>
-  left_join(filter(unc_long, indicator == show), by = "GEOID")
+  left_join(u, by = "GEOID")
 
-ggplot(show_map) +
-  geom_sf(aes(fill = est), color = NA) +
+ggplot(umap) +
+  geom_sf(aes(fill = novehicle_rate), color = NA) +
   scale_fill_distiller(palette = "YlOrRd", direction = 1, na.value = "grey90",
                        name = "Estimate") +
-  labs(title = paste("Estimate:", show), subtitle = "Grey = missing") +
+  labs(title = "Estimate: share of households with no vehicle",
+       subtitle = "Grey = missing") +
   theme_minimal()
 
-ggsave(paste0("figures/estimate_map_", show, ".png"), width = 10, height = 5, dpi = 300)
+ggsave("figures/estimate_map.png", width = 10, height = 5, dpi = 300)
 ```
 
-For the CV map, use classes, with a class of its own for the undefined CVs. The
-class breaks below are for **display only**; they are not reliability standards.
+For the CV map, use classes, as in Lab 1A. The class breaks below are for
+**display only**; they are not reliability standards. Tracts whose CV is
+undefined (estimate = 0) are drawn on top in black, so they are not hidden in
+the darkest class.
 
 ```r
-show_map <- show_map |>
-  mutate(cv_class = case_when(
-    is.na(cv)       ~ NA_character_,
-    is.infinite(cv) ~ "Undefined (estimate = 0)",
-    TRUE            ~ as.character(cut(cv, c(0, 0.1, 0.2, 0.3, 0.5, 1, Inf),
-                                       include.lowest = TRUE))
-  ),
-  cv_class = factor(cv_class, levels = c("[0,0.1]", "(0.1,0.2]", "(0.2,0.3]", "(0.3,0.5]",
-                                         "(0.5,1]", "(1,Inf]", "Undefined (estimate = 0)")))
+umap <- umap |>
+  mutate(cv_class = cut(novehicle_rate_cv,
+                        breaks = c(0, 0.1, 0.2, 0.3, 0.5, 1, Inf),
+                        include.lowest = TRUE))
 
-ggplot(show_map) +
+ggplot(umap) +
   geom_sf(aes(fill = cv_class), color = NA) +
-  scale_fill_manual(values = c(RColorBrewer::brewer.pal(6, "Purples"), "black"),
-                    drop = FALSE, na.value = "grey90", name = "CV (SE / estimate)") +
-  labs(title = paste("Uncertainty:", show), subtitle = "Darker = less reliable; grey = missing") +
+  geom_sf(data = filter(umap, is.infinite(novehicle_rate_cv)),
+          fill = "black", color = NA) +
+  scale_fill_brewer(palette = "Purples", na.value = "grey90",
+                    name = "CV (SE / estimate)") +
+  labs(title = "Uncertainty: share of households with no vehicle",
+       subtitle = "Darker = less reliable; black = CV undefined (estimate = 0); grey = missing") +
   theme_minimal()
 
-ggsave(paste0("figures/cv_map_", show, ".png"), width = 10, height = 5, dpi = 300)
+ggsave("figures/cv_map.png", width = 10, height = 5, dpi = 300)
 ```
 
 Put the two maps side by side. Where is the estimate high **and** reliable? High
@@ -320,7 +327,7 @@ but unreliable? Would a reader who saw only the first map be misled anywhere?
 Uncertainty is not spread evenly. Compare it by **population size**:
 
 ```r
-unc_long |>
+cv_long |>
   filter(is.finite(cv), total_population > 0) |>
   ggplot(aes(total_population, cv)) +
   geom_point(alpha = 0.2, size = 0.6) +
@@ -337,17 +344,27 @@ ggsave("figures/cv_by_population.png", width = 9, height = 6, dpi = 300)
 and by **geographic context**, using the county's metro status:
 
 ```r
-unc_ctx <- unc_long |> left_join(metro, by = "county_geoid")
-
-unc_ctx |>
+cv_long |>
+  left_join(metro, by = "county_geoid") |>
   group_by(indicator, metro_status) |>
-  summarise(tracts        = n(),
-            median_pop    = median(total_population),
-            median_est    = median(est, na.rm = TRUE),
-            median_moe    = median(moe, na.rm = TRUE),
-            median_cv     = median(cv[is.finite(cv)], na.rm = TRUE),
-            .groups = "drop")
+  summarise(median_cv = median(cv, na.rm = TRUE))
 ```
+
+A difference in CV can come from the MOEs or from the estimates themselves, so
+look at all three for one indicator at a time. For the poverty rate:
+
+```r
+u |>
+  left_join(metro, by = "county_geoid") |>
+  group_by(metro_status) |>
+  summarise(tracts     = n(),
+            median_est = median(poverty_rate, na.rm = TRUE),
+            median_moe = median(poverty_rate_moe, na.rm = TRUE),
+            median_cv  = median(poverty_rate_cv, na.rm = TRUE))
+```
+
+Repeat it for each of your other kept indicators by changing the three column
+names.
 
 Look at the estimate, the MOE and the CV **together**. A group can have a lower
 CV because its MOEs are smaller, or because its estimates are larger. Which is
@@ -362,47 +379,48 @@ is no single correct cutoff, so you choose one and defend it. First see what
 different cutoffs would do to **your** indicators:
 
 ```r
-unc_long |>
-  filter(indicator %in% kept, !is.na(cv)) |>
+cv_long |>
   group_by(indicator) |>
-  summarise(tracts    = n(),
-            `CV > 0.2`  = sum(cv > 0.2),
-            `CV > 0.3`  = sum(cv > 0.3),
-            `CV > 0.5`  = sum(cv > 0.5),
-            `CV > 1`    = sum(cv > 1),
-            undefined = sum(is.infinite(cv)))
+  summarise(cv_over_0.2 = sum(cv > 0.2, na.rm = TRUE),
+            cv_over_0.3 = sum(cv > 0.3, na.rm = TRUE),
+            cv_over_0.5 = sum(cv > 0.5, na.rm = TRUE),
+            cv_over_1   = sum(cv > 1, na.rm = TRUE),
+            undefined   = sum(is.infinite(cv)))
 ```
 
-(An undefined CV counts as "greater than" every cutoff here, because `Inf` is
-larger than any number.) A cutoff that flags almost every tract is not useful,
-and neither is one that flags none. Decide two things:
+An undefined CV counts as "over" every cutoff, because `Inf` is larger than any
+number. A cutoff that flags almost every tract is not useful, and neither is one
+that flags none. Choose your cutoff:
 
 ```r
 cv_cutoff <- 0.5     # EXAMPLE ONLY: your team's cutoff
-flag_zero <- TRUE    # count an undefined CV (estimate = 0) as unreliable?
 ```
 
-Then flag every input in every tract, and count the flags per tract:
+Then flag each of your kept indicators in every tract (`TRUE` = too uncertain)
+and count the flags per tract:
 
 ```r
-flags <- unc_long |>
-  filter(indicator %in% kept) |>
-  mutate(unreliable = case_when(
-    is.na(cv)       ~ NA,          # no estimate: handled by your missing-data rule
-    is.infinite(cv) ~ flag_zero,
-    TRUE            ~ cv > cv_cutoff
-  ))
-
-flag_counts <- flags |>
-  group_by(GEOID) |>
-  summarise(n_unreliable      = sum(unreliable, na.rm = TRUE),
-            unreliable_inputs = paste(indicator[unreliable %in% TRUE], collapse = ", "))
+flags <- u |>
+  transmute(
+    GEOID,
+    # EXAMPLE ONLY: one line for each indicator YOUR team kept
+    poverty_rate_flag   = poverty_rate_cv   > cv_cutoff,
+    novehicle_rate_flag = novehicle_rate_cv > cv_cutoff,
+    uninsured_pct_flag  = uninsured_pct_cv  > cv_cutoff,
+    disability_pct_flag = disability_pct_cv > cv_cutoff
+  ) |>
+  # rowSums() adds up the TRUEs in each row: the number of flagged inputs
+  mutate(n_unreliable = rowSums(across(ends_with("_flag")), na.rm = TRUE))
 
 rating_v01 |>
-  left_join(flag_counts, by = "GEOID") |>
+  left_join(flags, by = "GEOID") |>
   filter(!is.na(score)) |>
   count(priority, n_unreliable)
 ```
+
+A tract with an estimate of 0 is flagged automatically (its CV is `Inf`). If
+your team decides a zero estimate should *not* count as unreliable, say why in
+your brief.
 
 How many **priority** tracts rest on at least one unreliable input? On two or
 more? Write the rule, and the reason for it, in your brief: the cutoff, what you
@@ -475,7 +493,7 @@ sim <- simulate_rating(inputs, w_v01, max_missing = max_missing, n_draws = 500)
 stab <- rating_v01 |>
   select(GEOID, tract_name, county_geoid, total_population, score, rank, priority) |>
   left_join(sim, by = "GEOID") |>
-  left_join(flag_counts, by = "GEOID") |>
+  left_join(flags, by = "GEOID") |>
   mutate(stability = case_when(
     is.na(share_priority)  ~ "Not rated",
     share_priority >= 0.9  ~ "Consistently priority",
@@ -531,7 +549,7 @@ Plot every rated tract's rank in Rating v0.1 against the range of ranks it
 received across the draws. The dashed line is the top-20% cut:
 
 ```r
-cut_rank <- max(stab$rank[stab$priority], na.rm = TRUE)
+cut_rank <- sum(stab$priority, na.rm = TRUE)   # the number of priority tracts
 
 stab |>
   filter(!is.na(rank)) |>
@@ -551,7 +569,7 @@ summary(stab$rank_hi - stab$rank_lo)   # how wide are the rank intervals?
 # The widest intervals: what kinds of tracts are these?
 stab |>
   slice_max(rank_hi - rank_lo, n = 5) |>
-  select(GEOID, tract_name, total_population, rank, rank_lo, rank_hi, unreliable_inputs)
+  select(GEOID, tract_name, total_population, rank, rank_lo, rank_hi, n_unreliable)
 ```
 
 A tract ranked 300th in v0.1 whose ranks run from 120 to 700 across the draws
@@ -566,9 +584,7 @@ with unreliable inputs?
 ```r
 stab |>
   filter(!is.na(share_priority)) |>
-  count(stability, has_unreliable_input = n_unreliable > 0) |>
-  pivot_wider(names_from = has_unreliable_input, values_from = n,
-              names_prefix = "unreliable_input_", values_fill = 0)
+  count(stability, has_unreliable_input = n_unreliable > 0)
 ```
 
 If they are not the same tracts, explain why: what else, besides an uncertain
@@ -577,19 +593,15 @@ input, decides whether a tract's priority status is stable?
 # Save the diagnostics
 
 Add the uncertainty diagnostics to your processed data; do not overwrite Rating
-v0.1. One row per tract, with the MOE, CV and flag of each kept indicator and
-the stability results:
+v0.1. One row per tract: the stability results, the flags, the two rate MOEs you
+computed, and the CVs:
 
 ```r
-flags_wide <- flags |>
-  select(GEOID, indicator, moe, cv, unreliable) |>
-  pivot_wider(names_from = indicator, values_from = c(moe, cv, unreliable),
-              names_glue = "{indicator}_{.value}")
-
 uncertainty_v01 <- stab |>
   select(GEOID, rank, priority, share_priority, rank_median, rank_lo, rank_hi,
-         stability, n_unreliable, unreliable_inputs) |>
-  left_join(flags_wide, by = "GEOID")
+         stability, n_unreliable, ends_with("_flag")) |>
+  left_join(select(u, GEOID, poverty_rate_moe, novehicle_rate_moe, ends_with("_cv")),
+            by = "GEOID")
 
 write_csv(uncertainty_v01, "data_processed/uncertainty_v01.csv")
 ```
@@ -602,7 +614,7 @@ unstable <- stab |>
   filter(str_starts(stability, "Uncertain")) |>
   arrange(rank) |>
   select(GEOID, tract_name, county_geoid, total_population, rank, stability,
-         share_priority, rank_lo, rank_hi, n_unreliable, unreliable_inputs)
+         share_priority, rank_lo, rank_hi, n_unreliable)
 
 write_csv(unstable, "tables/unstable_tracts.csv")
 ```
@@ -630,7 +642,7 @@ you should have:
 
 - `05_uncertainty.R` (or your equivalent), running cleanly from a fresh session;
 - `data_processed/uncertainty_v01.csv` and `tables/unstable_tracts.csv`;
-- the estimate and CV maps, `figures/cv_by_population.png`,
+- `figures/estimate_map.png`, `figures/cv_map.png`, `figures/cv_by_population.png`,
   `figures/stability_map_v01.png` and `figures/rank_intervals_v01.png`;
 - **Part A** of `report/uncertainty_evidence_brief.qmd` drafted, including your
   team's CV rule and its justification, and rendering without errors.

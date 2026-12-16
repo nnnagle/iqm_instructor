@@ -46,7 +46,6 @@ uncertainty_v01 <- read_csv("data_processed/uncertainty_v01.csv",
 unstable        <- read_csv("tables/unstable_tracts.csv", col_types = ids)
 tracts          <- st_read("data_raw/tn_tracts.gpkg", quiet = TRUE)
 
-kept <- sub("_pctl$", "", grep("_pctl$", names(rating_v01), value = TRUE))
 
 # Numbers used by the worked examples below.
 pov <- moe |>
@@ -99,10 +98,9 @@ MOE published (in what units?) or derived (with which formula)? -->
 ```{r cv-summary}
 uncertainty_v01 |>
   select(GEOID, ends_with("_cv")) |>
-  pivot_longer(-GEOID, names_to = "indicator", values_to = "cv") |>
-  mutate(indicator = sub("_cv$", "", indicator)) |>
+  pivot_longer(ends_with("_cv"), names_to = "indicator", values_to = "cv") |>
   group_by(indicator) |>
-  summarise(median_cv    = median(cv[is.finite(cv)], na.rm = TRUE),
+  summarise(median_cv    = median(cv, na.rm = TRUE),
             cv_undefined = sum(is.infinite(cv)),
             missing      = sum(is.na(cv)))
 ```
@@ -209,7 +207,7 @@ ranked `r ex2$rank` in Rating v0.1, inside the top-20% priority group. Across
 the simulated draws it was in the top 20% in only
 `r round(100 * ex2$share_priority)`% of them, and the middle 90% of its ranks ran
 from `r round(ex2$rank_lo)` to `r round(ex2$rank_hi)`.
-`r if (ex2$n_unreliable > 0) paste0("Under our rule, its unreliable inputs are: ", ex2$unreliable_inputs, ".") else "None of its inputs is flagged unreliable under our rule, so its instability comes from sitting close to the top-20% line, not from one bad input."`
+`r if (ex2$n_unreliable > 0) paste("Under our rule,", ex2$n_unreliable, "of its inputs are flagged unreliable.") else "None of its inputs is flagged unreliable under our rule, so its instability comes from sitting close to the top-20% line, not from one bad input."`
 What we can say: the published estimates place this tract among the
 higher-need tracts in Tennessee. What we cannot say: that it belongs in the top
 20% rather than just outside it. A different sample of households could well
@@ -226,7 +224,7 @@ inputs, and if not, why not? What does a hard "top 20%" line hide? -->
 ```{r unstable-table}
 unstable |>
   select(GEOID, tract_name, rank, stability, share_priority, rank_lo, rank_hi,
-         unreliable_inputs) |>
+         n_unreliable) |>
   head(10)
 ```
 

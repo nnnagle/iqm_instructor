@@ -1,0 +1,599 @@
+---
+title: "GEOG 415 — Lab 3A SOLUTION / TA answer key"
+subtitle: "Audit the uncertainty in Rating v0.1"
+format:
+  html:
+    toc: true
+execute:
+  eval: false     # set TRUE inside a project that has the Lab 1A, 2A, 2B and 3A files
+  echo: true
+---
+
+<!--
+INSTRUCTOR / TA ONLY — not distributed to students.
+
+Reference run for Lab 3A, following the handout section by section. Run it from
+inside a student-shaped project that has data_raw/tn_tract_analysis.csv,
+tn_tract_moe.csv, tn_county_metro.csv, tn_tracts.gpkg, R/score_tracts.R and
+R/acs_uncertainty.R (the Labs 1A, 2A, 2B and 3A packages). It rebuilds the
+example Rating v0.1 itself, so it does not depend on a team's saved files, and
+it writes nothing to the project.
+
+Teams choose their OWN indicators, missing-data rule and CV cutoff, so their
+numbers will differ. This key uses the handout's example choices (the Lab 2B
+example set, max_missing = 0), compares two CV rules, and reruns the simulation
+with a second seed and a second indicator set so TAs can see what moves.
+The last section lists the numbers this run produced.
+-->
+
+```{r setup}
+library(tidyverse)
+library(sf)
+
+source("R/score_tracts.R")
+source("R/acs_uncertainty.R")
+
+ids <- cols(GEOID = col_character(), county_geoid = col_character())
+
+d      <- read_csv("data_raw/tn_tract_analysis.csv", col_types = ids)
+moe    <- read_csv("data_raw/tn_tract_moe.csv", col_types = ids)
+metro  <- read_csv("data_raw/tn_county_metro.csv",
+                   col_types = cols(county_geoid = col_character()))
+tracts <- st_read("data_raw/tn_tracts.gpkg", quiet = TRUE)
+
+all5        <- c("poverty_rate", "novehicle_rate", "uninsured_pct", "age65_pct", "disability_pct")
+kept        <- c("poverty_rate", "novehicle_rate", "uninsured_pct", "disability_pct")
+max_missing <- 0
+```
+
+## Rebuild the example Rating v0.1 (as in Lab 2B)
+
+```{r rating-v01}
+pct <- d |>
+  select(GEOID, all_of(all5)) |>
+  mutate(across(all_of(all5), ~ 100 * percent_rank(.x)))
+
+w_v01 <- setNames(rep(1, length(kept)), kept)
+
+rating_v01 <- pct |>
+  select(GEOID, all_of(kept)) |>
+  rename_with(~ paste0(.x, "_pctl"), all_of(kept)) |>
+  left_join(score_tracts(pct, w_v01, max_missing = max_missing), by = "GEOID") |>
+  left_join(select(d, GEOID, tract_name, county_geoid, total_population), by = "GEOID")
+```
+
+The new MOE file carries the **same** estimates as `tn_tract_analysis.csv`. A
+quick check, in case a team asks:
+
+```{r same-estimates}
+all.equal(moe$poverty_count, d$poverty_count)    # TRUE
+all.equal(moe$households, d$households)          # TRUE
+all.equal(moe$uninsured_pct, d$uninsured_pct)    # TRUE
+```
+
+## Discuss first: what to look for
+
+1. **24% ± 7 points.** Good answers: the poverty rate is probably between about
+   17% and 31% (a 90% confidence interval); the tract is not distinguishable from
+   one at, say, 20%; "24%" alone overstates what is known. Weak answers treat the
+   7 points as a percentage *of* 24% or ignore it.
+2. **False positive vs. false negative.** No right answer. Credit naming *who*
+   bears each cost: a wrongly funded tract diverts limited resources from
+   elsewhere; a wrongly excluded tract's residents go without. Teams that say
+   "it depends on the program" should say on what.
+
+## What a margin of error says
+
+```{r one-tract}
+moe |>
+  filter(GEOID == "47001020100") |>
+  select(GEOID, poverty_count, poverty_count_moe, poverty_universe, poverty_universe_moe)
+```
+
+665 ± 220 people, so a 90% interval of 445 to 885; SE = 220 / 1.645, about 134.
+Watch for the common misreading "there is a 90% chance the true value is in this
+interval". The handout's wording is about the *procedure*: intervals built this
+way contain the true value about 90% of the time over repeated samples.
+
+## MOEs of the computed rates
+
+```{r rate-moes}
+u <- moe |>
+  mutate(
+    poverty_rate       = poverty_count / poverty_universe,
+    poverty_rate_moe   = moe_proportion(poverty_count, poverty_count_moe,
+                                        poverty_universe, poverty_universe_moe),
+    novehicle_rate     = novehicle_count / households,
+    novehicle_rate_moe = moe_proportion(novehicle_count, novehicle_count_moe,
+                                        households, households_moe)
+  )
+
+one <- u |> filter(GEOID == "47001020100")
+p   <- one$poverty_count / one$poverty_universe
+c(by_hand   = sqrt(one$poverty_count_moe^2 - p^2 * one$poverty_universe_moe^2) /
+                one$poverty_universe,
+  function_ = one$poverty_rate_moe)          # identical: about 0.071
+
+u |>
+  summarise(
+    poverty_negative_root   = sum(poverty_count_moe^2 -
+                                  poverty_rate^2 * poverty_universe_moe^2 < 0, na.rm = TRUE),
+    novehicle_negative_root = sum(novehicle_count_moe^2 -
+                                  novehicle_rate^2 * households_moe^2 < 0, na.rm = TRUE),
+    poverty_p_is_1          = sum(poverty_rate == 1, na.rm = TRUE),
+    novehicle_p_is_1        = sum(novehicle_rate == 1, na.rm = TRUE)
+  )
+```
+
+For TN 2024 all four counts are **zero**: neither fallback rule is triggered.
+A team that writes "we used the ratio formula for some tracts" has not checked.
+
+Common error: computing the rate's MOE as `poverty_count_moe / poverty_universe`
+(ignoring the denominator's error). It is close here, since the subtracted term
+is small, but it is not the method, and it fails the hand check if a team used it
+in place of the function.
+
+If a team asks where the formula comes from: Census Bureau, *Instructions for
+Applying Statistical Testing to ACS 5-Year Data* (2018), and *ACS Accuracy of
+the Data: Worked Examples* (2019; the 2024 edition gives the same rule for a
+negative value under the root).
+
+## Coefficients of variation
+
+```{r cv}
+u <- u |>
+  mutate(
+    poverty_rate_cv   = (poverty_rate_moe / 1.645)   / poverty_rate,
+    novehicle_rate_cv = (novehicle_rate_moe / 1.645) / novehicle_rate,
+    uninsured_pct_cv  = (uninsured_pct_moe / 1.645)  / uninsured_pct,
+    age65_pct_cv      = (age65_pct_moe / 1.645)      / age65_pct,
+    disability_pct_cv = (disability_pct_moe / 1.645) / disability_pct
+  )
+
+cv_long <- u |>
+  select(GEOID, county_geoid, total_population, ends_with("_cv")) |>
+  pivot_longer(ends_with("_cv"), names_to = "indicator", values_to = "cv")
+
+cv_long |>
+  group_by(indicator) |>
+  summarise(median_cv    = median(cv, na.rm = TRUE),
+            cv_undefined = sum(is.infinite(cv)),
+            missing      = sum(is.na(cv))) |>
+  arrange(median_cv)
+```
+
+Expected ordering (TN 2024): `age65_pct` most reliable, then `disability_pct`,
+then `poverty_rate` and `uninsured_pct` (close), and `novehicle_rate` clearly
+least reliable, with by far the most undefined CVs (estimates of exactly zero).
+The median is not thrown off by a few `Inf` values, which is why the handout
+uses it.
+
+### Where the CV breaks down: model answers
+
+- **Zero estimate.** CV undefined; the MOE is not zero (the Census Bureau uses
+  a special procedure for zero estimates), so zero means "the sample found
+  none". The zero cases are mostly very small tracts:
+
+  ```{r cv-zero}
+  cv_long |> filter(is.infinite(cv)) |> count(indicator)
+  cv_long |> filter(is.infinite(cv)) |> arrange(total_population) |> head()
+  ```
+
+- **Small estimate.** For rare characteristics (no vehicle is a few percent in
+  most tracts) a modest MOE gives a large CV.
+- **Complement.** 10% uninsured with SE 3 points: CV = 3 / 10 = **0.30**. The
+  insured share is 90% with the same SE: CV = 3 / 90 ≈ **0.033**. Same
+  uncertainty, a tenfold difference in "reliability". So a CV rule depends on
+  which way an indicator is defined.
+
+## Maps
+
+```{r maps}
+umap <- tracts |>
+  select(GEOID) |>
+  left_join(u, by = "GEOID")
+
+ggplot(umap) +
+  geom_sf(aes(fill = novehicle_rate), color = NA) +
+  scale_fill_distiller(palette = "YlOrRd", direction = 1, na.value = "grey90") +
+  theme_minimal()
+
+umap <- umap |>
+  mutate(cv_class = cut(novehicle_rate_cv,
+                        breaks = c(0, 0.1, 0.2, 0.3, 0.5, 1, Inf),
+                        include.lowest = TRUE))
+
+ggplot(umap) +
+  geom_sf(aes(fill = cv_class), color = NA) +
+  geom_sf(data = filter(umap, is.infinite(novehicle_rate_cv)),
+          fill = "black", color = NA) +
+  scale_fill_brewer(palette = "Purples", na.value = "grey90") +
+  theme_minimal()
+```
+
+What to look for: the two maps are not the same picture. For no-vehicle, the
+lowest estimates tend to have the highest CVs (or undefined ones), because the
+CV divides by the estimate. Good answers point to specific areas where the
+estimate map looks decisive but the CV map says otherwise. Teams must keep the
+two maps separate (no bivariate blend) and say what the black tracts are.
+
+## Who gets the least reliable numbers?
+
+By population size, for the poverty rate (repeat for others by changing the
+column names):
+
+```{r by-population}
+u |>
+  mutate(pop_quarter = ntile(total_population, 4)) |>
+  group_by(pop_quarter) |>
+  summarise(median_pop = median(total_population),
+            median_moe = median(poverty_rate_moe, na.rm = TRUE),
+            median_cv  = median(poverty_rate_cv, na.rm = TRUE))
+```
+
+By metro status, as in the handout:
+
+```{r by-metro}
+cv_long |>
+  left_join(metro, by = "county_geoid") |>
+  group_by(indicator, metro_status) |>
+  summarise(median_cv = median(cv, na.rm = TRUE))
+
+u |>
+  left_join(metro, by = "county_geoid") |>
+  group_by(metro_status) |>
+  summarise(tracts     = n(),
+            median_est = median(poverty_rate, na.rm = TRUE),
+            median_moe = median(poverty_rate_moe, na.rm = TRUE),
+            median_cv  = median(poverty_rate_cv, na.rm = TRUE))
+
+u |>
+  left_join(metro, by = "county_geoid") |>
+  group_by(metro_status) |>
+  summarise(tracts     = n(),
+            median_est = median(novehicle_rate, na.rm = TRUE),
+            median_moe = median(novehicle_rate_moe, na.rm = TRUE),
+            median_cv  = median(novehicle_rate_cv, na.rm = TRUE))
+```
+
+**Model answer (TN 2024).**
+
+- **Population size.** In absolute terms, larger tracts get smaller MOEs.
+  Relative uncertainty (CV) does not fall the same way, because the CV also
+  depends on the size of the estimate. Tract size is not the same as reliability.
+- **Metro status.** Median CVs are *lowest* outside any CBSA, which surprises
+  most students. Two things go into it:
+  - the MOEs there are similar or **larger**, not smaller;
+  - the estimates (poverty, disability, age 65+, no vehicle) are higher outside
+    metro areas.
+
+  The lower CV comes from larger estimates, not from more precise measurement.
+  Full credit requires looking at the estimate, MOE and CV together and saying
+  this.
+- **What the county label hides.** Metro status is assigned to whole counties,
+  so a metropolitan county can contain rural tracts and vice versa. Tract
+  differences within a county are invisible to it. (This links forward to
+  Module 6.)
+
+## The team's reliability rule
+
+Grade the **justification**, not the number. A good justification:
+- looks at the flag-count table across cutoffs before choosing;
+- says what happens to undefined CVs and why;
+- notices that a cutoff can flag one indicator almost everywhere.
+
+At any moderate cutoff, no-vehicle is flagged in most tracts. A team may
+reasonably conclude that it is too unreliable at the tract level. In this lab
+they **flag** it and carry that into the limitations table. They do not drop it
+from Rating v0.1 here.
+
+```{r cutoffs}
+cv_long |>
+  group_by(indicator) |>
+  summarise(cv_over_0.2 = sum(cv > 0.2, na.rm = TRUE),
+            cv_over_0.3 = sum(cv > 0.3, na.rm = TRUE),
+            cv_over_0.5 = sum(cv > 0.5, na.rm = TRUE),
+            cv_over_1   = sum(cv > 1, na.rm = TRUE),
+            undefined   = sum(is.infinite(cv)))
+```
+
+The handout's example cutoff (0.5), and what it means for priority tracts:
+
+```{r flags}
+cv_cutoff <- 0.5
+
+flags <- u |>
+  transmute(
+    GEOID,
+    poverty_rate_flag   = poverty_rate_cv   > cv_cutoff,
+    novehicle_rate_flag = novehicle_rate_cv > cv_cutoff,
+    uninsured_pct_flag  = uninsured_pct_cv  > cv_cutoff,
+    disability_pct_flag = disability_pct_cv > cv_cutoff
+  ) |>
+  mutate(n_unreliable = rowSums(across(ends_with("_flag")), na.rm = TRUE))
+
+rating_v01 |>
+  left_join(flags, by = "GEOID") |>
+  filter(!is.na(score)) |>
+  count(priority, any_flag = n_unreliable >= 1)
+```
+
+A stricter rule (0.3), for comparison:
+
+```{r flags-strict}
+flags_strict <- u |>
+  transmute(
+    GEOID,
+    poverty_rate_flag   = poverty_rate_cv   > 0.3,
+    novehicle_rate_flag = novehicle_rate_cv > 0.3,
+    uninsured_pct_flag  = uninsured_pct_cv  > 0.3,
+    disability_pct_flag = disability_pct_cv > 0.3
+  ) |>
+  mutate(n_unreliable = rowSums(across(ends_with("_flag")), na.rm = TRUE))
+
+rating_v01 |>
+  left_join(flags_strict, by = "GEOID") |>
+  filter(!is.na(score)) |>
+  count(priority, any_flag = n_unreliable >= 1)
+```
+
+Expect a much smaller share of **priority** tracts than of other tracts to have a
+flagged input. That is not because priority tracts are measured better. They
+have high estimates, and the CV is smaller when the estimate is larger. A
+strong team notices that a CV rule tends to flag low-need tracts more.
+
+## Rating stability
+
+```{r inputs}
+inputs <- u |>
+  transmute(
+    GEOID,
+    poverty_rate,                  poverty_rate_se   = poverty_rate_moe / 1.645,
+    novehicle_rate,                novehicle_rate_se = novehicle_rate_moe / 1.645,
+    uninsured_pct  = uninsured_pct / 100,  uninsured_pct_se  = uninsured_pct_moe / 1.645 / 100,
+    age65_pct      = age65_pct / 100,      age65_pct_se      = age65_pct_moe / 1.645 / 100,
+    disability_pct = disability_pct / 100, disability_pct_se = disability_pct_moe / 1.645 / 100
+  )
+```
+
+**Zero-noise check.** Both lines must be `TRUE`. If a team's check fails, the
+cause is almost always that `kept`, the weights or `max_missing` differ from the
+Rating v0.1 they saved. Less often, they rebuilt `rating_v01.csv` after changing
+something.
+
+```{r zero-noise}
+no_noise <- inputs |> mutate(across(ends_with("_se"), ~ 0))
+check <- simulate_rating(no_noise, w_v01, max_missing = max_missing, n_draws = 2) |>
+  left_join(select(rating_v01, GEOID, rank, priority), by = "GEOID")
+all(check$rank_median == check$rank, na.rm = TRUE)
+all(check$share_priority == check$priority, na.rm = TRUE)
+```
+
+```{r simulate}
+sim <- simulate_rating(inputs, w_v01, max_missing = max_missing, n_draws = 500)
+
+stab <- rating_v01 |>
+  select(GEOID, tract_name, county_geoid, total_population, score, rank, priority) |>
+  left_join(sim, by = "GEOID") |>
+  left_join(flags, by = "GEOID") |>
+  mutate(stability = case_when(
+    is.na(share_priority)  ~ "Not rated",
+    share_priority >= 0.9  ~ "Consistently priority",
+    share_priority <= 0.1  ~ "Consistently not priority",
+    priority               ~ "Uncertain: priority in v0.1",
+    TRUE                   ~ "Uncertain: not priority in v0.1"
+  ))
+
+count(stab, stability)
+summary(stab$rank_hi - stab$rank_lo)
+```
+
+What to expect: **most** v0.1 priority tracts are *uncertain*, not consistently
+priority, and the middle-90% rank intervals typically span several hundred
+places. That is the result the lab is built around. A team that reports it
+plainly ("our top-20% list is mostly not settled by the data") has understood
+it. A team that softens it into "the rating is fairly robust" has not.
+
+**Widest intervals.**
+
+```{r widest}
+stab |>
+  slice_max(rank_hi - rank_lo, n = 5) |>
+  select(GEOID, tract_name, total_population, rank, rank_lo, rank_hi, n_unreliable)
+
+u |>
+  filter(GEOID %in% c("47009980200", "47155980100")) |>   # the two widest
+  select(GEOID, total_population, poverty_universe, poverty_rate, poverty_rate_moe,
+         uninsured_pct, uninsured_pct_moe)
+```
+
+The two widest are tiny tracts (single-digit populations) at the very bottom of
+v0.1. Their estimates are zero, and their MOEs are larger than the whole
+possible range:
+- **Subject-table percents:** MOEs of up to 100 percentage points.
+- **Poverty rate:** the proportion formula gives an MOE above 1 when the
+  denominator is a handful of people.
+
+Noise around zero can only push their draws up, because draws are set to 0 when
+they fall below it, so they rise through the ranks. Good answers connect this to
+the simulation's stated assumption about draws near 0, and to whether such
+tracts should be rated at all.
+
+**Are the unstable tracts the ones with unreliable inputs?**
+
+```{r flags-vs-stability}
+stab |>
+  filter(!is.na(share_priority)) |>
+  count(stability, has_unreliable_input = n_unreliable > 0)
+```
+
+Mostly **not**. Most uncertain priority tracts have no flagged input. What
+decides stability is mainly **how close a tract sits to the top-20% line**,
+together with the uncertainty of all its inputs combined. One flagged input
+matters less. Model answer: "Input flags and rating stability answer different
+questions. A precise tract right at the line is unstable; an imprecise tract far
+above it is not." The closeness shows directly:
+
+```{r closeness}
+cut_rank <- sum(stab$priority, na.rm = TRUE)   # the number of priority tracts
+
+stab |>
+  filter(!is.na(rank)) |>
+  mutate(distance_from_line = abs(rank - cut_rank),
+         uncertain = str_starts(stability, "Uncertain")) |>
+  group_by(uncertain) |>
+  summarise(median_distance_from_line = median(distance_from_line))
+```
+
+## How much do the results depend on the simulation itself?
+
+**Monte Carlo error.** With 500 draws, a tract's `share_priority` has a
+simulation standard error of at most $\sqrt{0.5 \times 0.5 / 500} \approx 0.022$.
+So tracts with shares near 0.9 or 0.1 can change class under a different seed.
+Rerun with another seed and compare:
+
+```{r seed}
+sim_seed1 <- simulate_rating(inputs, w_v01, max_missing = max_missing,
+                             n_draws = 500, seed = 1)
+
+stab_seed1 <- rating_v01 |>
+  select(GEOID, rank, priority) |>
+  left_join(sim_seed1, by = "GEOID") |>
+  mutate(stability = case_when(
+    is.na(share_priority)  ~ "Not rated",
+    share_priority >= 0.9  ~ "Consistently priority",
+    share_priority <= 0.1  ~ "Consistently not priority",
+    priority               ~ "Uncertain: priority in v0.1",
+    TRUE                   ~ "Uncertain: not priority in v0.1"
+  ))
+
+count(stab_seed1, stability)              # compare with count(stab, stability)
+sum(stab$stability != stab_seed1$stability)   # tracts that change class
+```
+
+Expect only a small number of tracts to change class, with the overall counts
+nearly unchanged. Teams are **not** asked to do this. It is here so TAs can
+answer "would a different seed change our answer?" (individual borderline
+tracts, yes; the conclusion, no).
+
+**A different indicator set.** A team that kept all five indicators gets a
+different, but similarly unsettled, picture:
+
+```{r five-indicators}
+w5 <- c(poverty_rate = 1, novehicle_rate = 1, uninsured_pct = 1,
+        age65_pct = 1, disability_pct = 1)
+rating5 <- score_tracts(pct, w5, max_missing = max_missing)
+sim5    <- simulate_rating(inputs, w5, max_missing = max_missing, n_draws = 500)
+
+rating5 |>
+  select(GEOID, priority) |>
+  left_join(sim5, by = "GEOID") |>
+  mutate(stability = case_when(
+    is.na(share_priority)  ~ "Not rated",
+    share_priority >= 0.9  ~ "Consistently priority",
+    share_priority <= 0.1  ~ "Consistently not priority",
+    priority               ~ "Uncertain: priority in v0.1",
+    TRUE                   ~ "Uncertain: not priority in v0.1"
+  )) |>
+  count(stability)
+```
+
+## The simulation's assumptions: model answers
+
+For each assumption the brief asks whether it makes tracts look more or less
+stable than they are. Accept reasoned answers; these are the defensible ones.
+
+- **Sampling error only.** The Census Bureau states that ACS standard errors do
+  not include nonsampling error and are "only lower bounds of the total error"
+  (*Multiyear ACS Accuracy of the Data*, 2024). So the simulation **understates**
+  uncertainty, and tracts look **more** stable than they are. This is the
+  strongest answer, and the one most teams miss.
+- **Independent errors across indicators.** The indicators come from the same
+  sample, so their errors may be correlated. The Census Bureau does not publish
+  the covariances: its formulas leave them out because they are not available.
+  If errors that raise the score tend to move together, the simulation
+  understates instability; if they offset, it overstates it. The direction
+  **cannot be determined** from the published data. Credit "cannot tell" when it
+  is explained.
+- **Independent errors across tracts.** Likewise, cannot tell without the
+  covariances.
+- **Normal errors, with draws set to 0 or 1 at the limits.** Reasonable for
+  moderate estimates. For estimates near 0, the Census Bureau's own guidance is to
+  set the lower confidence limit to zero. Setting draws to 0 pushes them upward,
+  which makes near-zero tracts look **less** stable at the bottom of the ranking
+  (see the widest intervals). The top of the ranking is largely unaffected.
+- **Missingness fixed.** Which tracts are unrated does not vary. Minor here.
+- **The rate MOEs are approximations** (no covariance between numerator and
+  denominator). Direction not determined.
+
+A useful extra for TAs to mention: the 2020–2024 estimates include data
+collected in 2020. The Census Bureau notes that margins of error for 5-year
+estimates containing 2020 data generally increased, because of fewer pandemic
+interviews. That is a property of this vintage, not of tracts in general.
+
+## Brief: what Part A should contain
+
+- **How uncertainty was measured:** each kept indicator's MOE is stated as
+  published (with units) or derived, naming `moe_proportion()` and its source.
+- **Reliability:** one paragraph per kept indicator, to the standard of the
+  poverty worked example. It distinguishes MOE from CV.
+- **Where the CV fails:** three sentences, with the complement arithmetic.
+- **Maps:** estimate and CV maps kept separate, with the undefined class labeled
+  and an interpretation that names places.
+- **Who gets the least reliable numbers:** population and metro comparisons,
+  explained using the estimate, MOE and CV together.
+- **Decision record:** the CV rule with all four parts, including what it
+  changes.
+- **Stability:** counts; rank-interval widths; the flags-versus-stability
+  answer; three unstable cases written up like the worked example, with at
+  least one from each "Uncertain" group.
+- **Assumptions:** listed, each with a reasoned direction or "cannot tell".
+- **Limitations table:** started, with at least two rows beyond the worked
+  example.
+
+## Grading notes
+
+- **Formula understood:** the hand check matches the function; the team can
+  say what the subtracted term does and when the fallback applies (and that it
+  never did in these data).
+- **Interval language:** MOEs read as 90% intervals; no "90% chance the true
+  value is…" statements.
+- **CV used critically:** zero, small and complement cases addressed with
+  numbers; undefined CVs handled explicitly, never silently dropped.
+- **Uncertainty mapped separately** from the estimate.
+- **Comparisons explained, not just reported:** especially the metro result,
+  where the CV difference comes from the estimates.
+- **CV rule:** chosen after looking at its consequences, justified, applied
+  consistently, recorded as a decision. Any cutoff can earn full credit.
+- **Zero-noise check passed** before the simulation results are used.
+- **Stability stated plainly:** how many priority tracts are uncertain; the
+  "candidate" false-positive and false-negative language; who bears the cost of
+  each.
+- **Flags versus stability:** recognizes that closeness to the line drives
+  instability.
+- **Assumptions:** at least sampling-error-only is identified as making the
+  rating look more certain than it is.
+- **Reproducible:** the script rebuilds `data_processed/uncertainty_v01.csv`,
+  `tables/unstable_tracts.csv` and the figures from a fresh session; seed and
+  draws stated.
+
+## Reference results (TN, ACS 2020–2024, this key's example choices)
+
+From the rendered reference run (December 2026). Use it to sanity-check a
+team's output, not as an answer key: teams with other choices get other numbers.
+
+| Quantity | Reference value |
+|----------|-----------------|
+| Fallback cases (negative root, p = 1) | 0 for both rates |
+| Median CV (all tracts, `Inf` included) | age65 0.15, disability 0.20, poverty 0.31, uninsured 0.32, no-vehicle 0.56 |
+| Undefined CVs (estimate = 0) | no-vehicle 100, age65 6, poverty 5, uninsured 3, disability 3 |
+| Poverty-rate median MOE, smallest to largest population quarter | 7.9 to 5.2 points (CV 0.31 to 0.34) |
+| Poverty-rate median CV: metro / micro / outside CBSA | 0.33 / 0.29 / 0.26 |
+| Priority tracts with at least one flag, cutoff 0.5 / 0.3 | 63 / 287 of 335 |
+| Non-priority tracts with at least one flag, cutoff 0.5 / 0.3 | 990 / 1,332 of 1,342 |
+| Stability (500 draws, seed 415) | 114 consistently priority, 221 uncertain priority, 244 uncertain not priority, 1,098 consistently not, 24 not rated |
+| Median width of middle-90% rank interval | 543 ranks |
+| Uncertain priority tracts with no flagged input (cutoff 0.5) | 165 of 221 |
+| Median distance from the top-20% line: uncertain / not | 117 / 734 ranks |
+| Tracts changing class with seed 1 | 23 (114 consistently priority under both seeds) |
+| All five indicators: consistently / uncertain priority | 105 / 230 |
