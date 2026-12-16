@@ -25,6 +25,9 @@ manifest <- list(
   # relative to the project root (value = source under this lab folder).
   project_files = c(
     "R/acs_uncertainty.R"                 = "templates/acs_uncertainty.R",
+    # The Lab 3A AI prompt, as a file so students copy it exactly (a PDF
+    # hyphenates and page-breaks it). Must match the prompt in the handout.
+    "metadata/ai_prompt_lab3a.md"         = "templates/ai_prompt_lab3a.md",
     "report/uncertainty_evidence_brief.qmd" = "templates/uncertainty_evidence_brief.qmd"
   )
 )

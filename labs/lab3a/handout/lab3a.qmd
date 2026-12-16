@@ -63,6 +63,7 @@ Same drag-in workflow as before. This week's `project_files.zip` contains:
   statistical area) is a county-based metropolitan or micropolitan area.
 - `R/acs_uncertainty.R` — two short, commented functions, `moe_proportion()` and
   `simulate_rating()`. We read both together below.
+- `metadata/ai_prompt_lab3a.md` — the prompt for this lab's AI exercise.
 - `report/uncertainty_evidence_brief.qmd` — your **Module 3 brief**. You start it
   in this lab and finish it in Lab 3B. It contains worked examples: read them
   first; they show the standard expected for every section.
@@ -152,9 +153,59 @@ $$
 
 with two special cases: if the value under the square root is negative, use the
 same formula with a **plus** sign instead; and if $p = 1$, use
-$\text{MOE}(\text{num}) / \text{den}$. Open `R/acs_uncertainty.R` and read
-`moe_proportion()` with your team: it is this formula and these two rules, line
-by line.
+$\text{MOE}(\text{num}) / \text{den}$. If the denominator is 0, there is no
+rate and so no MOE.
+
+## Write the formula as a function, with AI
+
+This is your second **assigned use of AI**, and a shorter one: this time the
+prompt is written for you. It is below, and in `metadata/ai_prompt_lab3a.md`:
+**copy it from that file**, not from this PDF, and send it to an AI tool
+exactly as written.
+
+> I am a student learning R with the tidyverse. Write an R function called
+> `my_moe_proportion()` that computes the margin of error (MOE) of a proportion
+> p = num / den from American Community Survey data, where the numerator is a
+> subset of the denominator. It takes four arguments, `num`, `num_moe`, `den`
+> and `den_moe`: numeric vectors of the same length holding the estimates and
+> their 90% margins of error. It returns a numeric vector with one MOE per
+> element. Apply these rules in this order:
+> (1) p = num / den, and the MOE is sqrt(num_moe^2 - p^2 \* den_moe^2) / den;
+> (2) if the value under the square root is negative, use
+> sqrt(num_moe^2 + p^2 \* den_moe^2) / den instead;
+> (3) if p equals 1, the MOE is num_moe / den, whatever rules 1 and 2 give;
+> (4) if den is 0, the MOE is NA.
+> Example: `my_moe_proportion(c(665, 50, 40, 0), c(220, 10, 15, 14), c(2827, 60, 40, 0), c(388, 30, 12, 14))`
+> returns approximately `c(0.0708, 0.4488, 0.375, NA)`.
+> Use base R or dplyr only, and put a comment on every step for a beginner.
+
+Save the function it returns in a new file, `R/my_moe_proportion.R`, and read it
+with your team. Then test it against `moe_proportion()`, the course's version in
+`R/acs_uncertainty.R`, on the four cases in the prompt. The first case is tract
+47001020100; the others are made up to hit each special rule.
+
+```r
+source("R/my_moe_proportion.R")
+
+num     <- c(665, 50, 40, 0)       # an ordinary tract, a negative value under
+num_moe <- c(220, 10, 15, 14)      # the square root, p = 1, and a denominator
+den     <- c(2827, 60, 40, 0)      # of 0
+den_moe <- c(388, 30, 12, 14)
+
+my_moe_proportion(num, num_moe, den, den_moe)   # yours
+moe_proportion(num, num_moe, den, den_moe)      # the course's: 0.0708 0.4488 0.375 NA
+
+all.equal(my_moe_proportion(num, num_moe, den, den_moe),
+          moe_proportion(num, num_moe, den, den_moe))   # should be TRUE
+```
+
+Compare the two printouts as well: the fourth value must be `NA`, not `NaN`
+(`all.equal()` cannot tell those two apart). If yours does not match, find
+which rule it breaks, then fix it or prompt again. Add **Entry 2** to `metadata/ai_use_log.md`, with the same parts as
+Entry 1: tool and date, the prompt, what came back, how you verified it, what
+you changed, and what you learned. `moe_proportion()` is the **fallback**: from
+here on the handout uses it, so every team's numbers agree, and if you could not
+get your own version to pass, say so in the log.
 
 Compute both rates and their MOEs:
 
@@ -170,19 +221,8 @@ u <- moe |>
   )
 ```
 
-**Prove it to yourself.** Work the formula by hand for tract 47001020100 and
-confirm the function agrees:
-
-```r
-one <- u |> filter(GEOID == "47001020100")
-p   <- one$poverty_count / one$poverty_universe
-sqrt(one$poverty_count_moe^2 - p^2 * one$poverty_universe_moe^2) /
-  one$poverty_universe                 # your hand calculation
-one$poverty_rate_moe                   # the function's answer
-```
-
-The poverty rate is about 0.235 ± 0.071: somewhere between roughly 16% and 31%,
-at 90% confidence. Then check how often the special cases occur in Tennessee:
+For tract 47001020100, the first test case above, the poverty rate is about
+0.235 ± 0.071: somewhere between roughly 16% and 31%, at 90% confidence. Then check how often the special cases occur in Tennessee:
 
 ```r
 u |>
@@ -641,6 +681,7 @@ numbers. Add a `CHANGELOG.md` line for Lab 3A.
 you should have:
 
 - `05_uncertainty.R` (or your equivalent), running cleanly from a fresh session;
+- `R/my_moe_proportion.R` and Entry 2 of `metadata/ai_use_log.md`;
 - `data_processed/uncertainty_v01.csv` and `tables/unstable_tracts.csv`;
 - `figures/estimate_map.png`, `figures/cv_map.png`, `figures/cv_by_population.png`,
   `figures/stability_map_v01.png` and `figures/rank_intervals_v01.png`;

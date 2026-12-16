@@ -27,6 +27,8 @@ d      <- readr::read_csv("data_raw/tn_tract_analysis.csv", show_col_types = FAL
 tracts <- sf::st_read("data_raw/tn_tracts.gpkg", quiet = TRUE)
 hc     <- sf::st_read("data_raw/tn_health_centers.gpkg", quiet = TRUE)
 
+source("R/county_rate_reference.R")   # shipped in the Lab 2A increment
+
 # Accessibility measures from the health-center points (project to meters first).
 tracts_m    <- st_transform(tracts, 5070)
 hc_m        <- st_transform(hc, 5070)
@@ -103,6 +105,79 @@ county_right |>
   arrange(desc(abs(diff)))
 ```
 
+## AI exercise: `county_rate()`
+
+**A model completion of the prompt template** (the parts students write). Their
+wording will differ; what matters is that every rule in the handout's
+specification is stated, and that the example has exact expected output.
+
+> **OUTPUT.** A tibble with one row per county and exactly four columns:
+> `county_geoid`, `count` (the sum of the count column over the county's
+> tracts), `universe` (the sum of the universe column) and `rate`
+> (`count / universe`). Sort the rows by `county_geoid`.
+>
+> **RULES.** (1) Add up the counts and the universes first, then divide; never
+> average the tract rates. (2) If a tract is missing the count or the universe,
+> leave that tract out of both sums. (3) If a county's universe adds up to 0,
+> its rate is `NA`, not `NaN`. (4) A county with no usable tracts does not
+> appear in the output.
+>
+> **EXAMPLE.** For a table with `county_geoid = c("A","A","A","B","B")`,
+> `cnt = c(10, 5, NA, 0, 0)` and `univ = c(100, 50, 30, 0, 0)`,
+> `county_rate(test, "cnt", "univ")` returns county A with count 15, universe
+> 150, rate 0.1, and county B with count 0, universe 0, rate `NA`.
+
+**Expected results of the three checks:**
+
+```{r ai-checks}
+test <- tibble(
+  county_geoid = c("A", "A", "A", "B", "B"),
+  cnt          = c(10, 5, NA, 0, 0),
+  univ         = c(100, 50, 30, 0, 0)
+)
+county_rate_reference(test, "cnt", "univ")      # A: 15, 150, 0.1   B: 0, 0, NA
+
+nrow(county_rate_reference(d, "poverty_count", "poverty_universe"))   # 95 counties
+nrow(county_rate_reference(d, "novehicle_count", "households"))       # 95 counties
+```
+
+**What a typical wrong version looks like.** The most likely AI mistake is to
+sum each column with `na.rm = TRUE` (the handout's own hand-written poverty code
+does this, and it is fine there because the real data have no missing counts).
+On the test table it keeps the 30 people from the tract with the missing count
+in the universe, and divides 0 by 0:
+
+```{r ai-wrong}
+county_rate_wrong <- function(data, count_col, universe_col) {
+  data |>
+    group_by(county_geoid) |>
+    summarise(count    = sum(.data[[count_col]], na.rm = TRUE),
+              universe = sum(.data[[universe_col]], na.rm = TRUE)) |>
+    mutate(rate = count / universe)
+}
+county_rate_wrong(test, "cnt", "univ")   # A: 15 / 180 = 0.0833 (wrong)   B: NaN (wrong)
+
+# ...yet it PASSES both real-data checks, which is the handout's point:
+all.equal(county_rate_wrong(d, "poverty_count", "poverty_universe")$rate,
+          county_rate_reference(d, "poverty_count", "poverty_universe")$rate)
+```
+
+Note that `all.equal()` treats `NaN` and `NA` as equal, so the `NaN` for county
+B shows up only when the two printouts are compared by eye, as the handout asks.
+
+**The scale comparison** that uses the function:
+
+```{r county-correlation}
+county_both <- county_rate_reference(d, "poverty_count", "poverty_universe") |>
+  select(county_geoid, poverty_rate_county = rate) |>
+  left_join(county_rate_reference(d, "novehicle_count", "households") |>
+              select(county_geoid, novehicle_rate_county = rate),
+            by = "county_geoid")
+
+cor(d$poverty_rate, d$novehicle_rate, use = "complete.obs")                # tracts
+cor(county_both$poverty_rate_county, county_both$novehicle_rate_county)    # counties
+```
+
 ## Outliers as places
 
 ```{r outliers}
@@ -122,3 +197,13 @@ d |> filter(total_population < 200) |> arrange(desc(poverty_rate)) |>
   statistical correlation.
 - **Places, not rows:** outliers discussed as real tracts (small population,
   group quarters) rather than anonymous extreme values.
+- **AI exercise:** grade the specification and the verification, not the code's
+  elegance.
+  - Full credit: OUTPUT, RULES and EXAMPLE state every rule in the
+    specification; all three checks were run and reported in the log; any
+    failure was diagnosed (which rule broke) and fixed or re-prompted.
+  - A team whose AI code failed the test table but that found and fixed the
+    problem has done the exercise *better* than one whose code happened to pass
+    first time with a vague prompt.
+  - A log that says only "it worked" is incomplete: the syllabus asks for a
+    statement of how the output was verified.

@@ -26,6 +26,11 @@ manifest <- list(
   # Deliverable skeletons, keyed by destination path relative to the project.
   project_files = c(
     "report/eda_brief.qmd"             = "templates/eda_brief.qmd",
-    "metadata/indicator_decisions.md"  = "templates/indicator_decisions.md"
+    "metadata/indicator_decisions.md"  = "templates/indicator_decisions.md",
+    # AI exercise: the reference ("truth") function students check their
+    # AI-written county_rate() against, and the AI use log (prompt template
+    # plus a worked example entry). The log is reused in later labs.
+    "R/county_rate_reference.R"        = "templates/county_rate_reference.R",
+    "metadata/ai_use_log.md"           = "templates/ai_use_log.md"
   )
 )

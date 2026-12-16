@@ -467,6 +467,8 @@ From Lab 2A (update them if your thinking changed while building the rating):
 
 - **`report/eda_brief.qmd`**, rendered — your exploratory analysis brief.
 - **`metadata/indicator_decisions.md`** — keep/drop with reasons.
+- **`R/county_rate.R`** and **`metadata/ai_use_log.md`** (Entry 1) — your
+  AI-written function, the prompt, and how you verified it.
 
 From Lab 2B:
 

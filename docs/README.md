@@ -50,6 +50,26 @@ follows these where the documents disagree.
     a Census standard.
   - The 90% / 10% "consistently in / out" stability lines are a course
     convention, stated as such.
+- **Functions students use are provided** in a lab `R/` file (e.g.
+  `score_tracts()`, `moe_proportion()`, `simulate_rating()`), never defined
+  inline in a handout. Student-facing code stays simple: `mutate`, `summarise`,
+  `ggplot` and the like.
+- **Writing functions with AI is taught in three stages**, following the
+  syllabus AI policy (use when assigned; disclose the tool, its use, and how the
+  output was verified). Every stage pairs the AI-written function with a provided
+  function that serves as the truth to test against and as a fallback. Every use
+  is logged in `metadata/ai_use_log.md`, which ships in Lab 2A with the
+  five-step protocol (specify, prompt, read, test, log) and a worked example
+  entry.
+  1. **Lab 2A** (the lightest lab that is not the R introduction): `county_rate()`.
+     Students complete the OUTPUT, RULES and EXAMPLE parts of a prompt template
+     and test against `county_rate_reference()`, using a made-up table that
+     contains the awkward cases.
+  2. **Lab 3A**: `my_moe_proportion()`. The full prompt is given; students
+     test against `moe_proportion()` on four cases, one per rule.
+  3. **A later lab** (Module 4 or later): students get only the protocol and
+     write the whole prompt and their own test cases; a reference function is
+     still provided.
 - **One Module 3 brief** (`report/uncertainty_evidence_brief.qmd`) ships in
   Lab 3A, is finished in Lab 3B, and is turned in after 3B. Report templates
   teach by example: each contains worked sections written to the expected

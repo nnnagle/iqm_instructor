@@ -40,9 +40,10 @@ moe_proportion <- function(num, num_moe, den, den_moe) {
   under_root <- num_moe^2 - p^2 * den_moe^2
   ratio_root <- num_moe^2 + p^2 * den_moe^2   # the fallback (plus sign)
 
-  moe <- if_else(under_root < 0, sqrt(ratio_root), sqrt(under_root)) / den
-  moe <- if_else(!is.na(p) & p == 1, num_moe / den, moe)
-  if_else(den > 0, moe, NA_real_)
+  under_root <- if_else(under_root < 0, ratio_root, under_root)   # Census fallback
+  moe <- sqrt(under_root) / den
+  moe <- if_else(!is.na(p) & p == 1, num_moe / den, moe)          # the p = 1 rule
+  if_else(den > 0, moe, NA_real_)                                 # no rate, no MOE
 }
 
 

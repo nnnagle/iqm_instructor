@@ -138,6 +138,27 @@ Applying Statistical Testing to ACS 5-Year Data* (2018), and *ACS Accuracy of
 the Data: Worked Examples* (2019; the 2024 edition gives the same rule for a
 negative value under the root).
 
+### The AI exercise (`my_moe_proportion()`)
+
+The prompt is given, so grade the **test and the log**. Expected output of the
+four test cases (the course's function):
+
+```{r ai-cases}
+moe_proportion(c(665, 50, 40, 0), c(220, 10, 15, 14),
+               c(2827, 60, 40, 0), c(388, 30, 12, 14))   # 0.0708 0.4488 0.375 NA
+```
+
+Likely AI mistakes, and which case catches each:
+- **Rule 2 missing or wrong sign:** case 2 gives `NaN` (square root of a
+  negative) or the wrong value.
+- **Rule 3 applied before rule 2 but then overwritten:** case 3 gives 0.225
+  (the minus formula) instead of 0.375.
+- **Rule 4 missing:** case 4 gives `NaN`. `all.equal()` treats `NaN` as equal to
+  `NA`, so only the by-eye comparison of the printouts catches this, as the
+  handout asks.
+- Warnings like "NaNs produced" from `ifelse()` evaluating both branches are
+  harmless if the values match, but a strong team notices and asks why.
+
 ## Coefficients of variation
 
 ```{r cv}

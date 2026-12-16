@@ -39,13 +39,16 @@ With your team, write one sentence each:
 
 # Add this week's files to your project
 
-Same drag-in workflow as Lab 1B. This week's `project_files.zip` contains four
+Same drag-in workflow as Lab 1B. This week's `project_files.zip` contains six
 files for your `GEOG415_Project`:
 
 - `data_raw/tn_tract_analysis.csv` — an **analysis-ready** tract dataset,
 - `data_raw/tn_health_centers.gpkg` — HRSA health-center **locations**,
 - `report/eda_brief.qmd` — your Exploratory Analysis Brief skeleton,
-- `metadata/indicator_decisions.md` — your keep/drop memo skeleton.
+- `metadata/indicator_decisions.md` — your keep/drop memo skeleton,
+- `R/county_rate_reference.R` — a reference function for this lab's AI
+  exercise (it goes in your project's `R/` folder),
+- `metadata/ai_use_log.md` — your log of assigned AI use.
 
 Move the zip into your project folder, double-click to unzip, open the
 `project_files` folder, and drag each file into the **matching** folder of your
@@ -264,7 +267,97 @@ center/spread/shape in words. This is *spatial support*: the same quantity looks
 more or less variable depending on the size of the unit you measure it on. A
 "high-poverty county" hides high- and low-poverty tracts inside it.
 
+## Write a helper function with AI
+
+You just aggregated **one** rate to counties by hand. You will need the same
+operation for other rates, so this is a good moment for a **function**: a named,
+reusable piece of code, like `mean()` or `st_read()`, that you write once and
+call many times.
+
+This is an **assigned use of AI**. You will write a precise description of the
+function — a **specification** — give it to an AI tool as a prompt, and then
+check whether the code it returns is correct. The course AI policy applies:
+say which tool you used and how, and how you verified its output. Your log
+(`metadata/ai_use_log.md`) has a place for each.
+
+**The specification.** `county_rate()` takes the tract data and the *names* of
+two columns, a count and its universe, and returns one row per county with the
+columns `county_geoid`, `count`, `universe` and `rate`, sorted by
+`county_geoid`, where:
+
+- `count` and `universe` are the sums over the county's tracts, and
+  `rate = count / universe` (the right way, as above);
+- a tract missing the count **or** the universe is left out of **both** sums;
+- a county whose universe sums to 0 gets `rate` = `NA` (not `NaN`);
+- a county with no usable tracts does not appear.
+
+**Write the prompt.** Open `metadata/ai_use_log.md`. Read the worked example
+entry, then complete the prompt template in Entry 1: the context, task, inputs
+and style are written for you; you write the OUTPUT, the RULES and an EXAMPLE
+from the specification above. A good EXAMPLE is a tiny input table and the exact
+output you expect — the test table below is a good one. Send the prompt to the
+AI tool, save the function it returns in a new file `R/county_rate.R`, and read
+it with your team before you run it. Every line should make sense to you.
+
+**Check it against the reference.** `R/county_rate_reference.R` contains the
+course's version, written from the same specification. For the same inputs, the
+two functions must give the same answer. Test three things: a tiny table built
+to contain the tricky cases, then two real rates.
+
+```r
+source("R/county_rate.R")             # your AI-written function
+source("R/county_rate_reference.R")   # the reference
+
+# 1. A tiny test table. County A has a tract with a missing count;
+#    county B has a universe of 0.
+test <- tibble(
+  county_geoid = c("A", "A", "A", "B", "B"),
+  cnt          = c(10, 5, NA, 0, 0),
+  univ         = c(100, 50, 30, 0, 0)
+)
+county_rate(test, "cnt", "univ")             # yours
+county_rate_reference(test, "cnt", "univ")   # the reference: A = 0.1, B = NA
+
+# 2. Poverty, which you computed by hand above.
+mine <- county_rate(d, "poverty_count", "poverty_universe")
+ref  <- county_rate_reference(d, "poverty_count", "poverty_universe")
+nrow(mine) == nrow(ref)            # same number of counties?
+all.equal(mine$rate, ref$rate)     # same rates? should be TRUE
+
+# 3. No vehicle: the rate you need next.
+mine <- county_rate(d, "novehicle_count", "households")
+ref  <- county_rate_reference(d, "novehicle_count", "households")
+nrow(mine) == nrow(ref)
+all.equal(mine$rate, ref$rate)
+```
+
+For the test table, compare the two printouts line by line: the reference gives
+county A a rate of exactly 0.1 (15 / 150), and county B `NA`. If yours gives a
+different number for A, or `NaN` for B, your function does not meet the
+specification. Work out which rule it breaks, then either fix the code yourself
+or improve the prompt and ask again — and record what you did in the log. Do
+not move on with a function that fails a check. If you cannot get it to pass,
+use `county_rate_reference()` for the steps below and say so in the log.
+
+Why test on a made-up table? The real data have no missing counts, so tests 2
+and 3 cannot catch a function that mishandles them. A test is only as good as
+the cases it contains.
+
 ## Then, bivariately: the relationship can change too
+
+Use your function to put two rates at the county scale, and compare their
+correlation with the same correlation across tracts:
+
+```r
+county_both <- county_rate(d, "poverty_count", "poverty_universe") |>
+  select(county_geoid, poverty_rate_county = rate) |>
+  left_join(county_rate(d, "novehicle_count", "households") |>
+              select(county_geoid, novehicle_rate_county = rate),
+            by = "county_geoid")
+
+cor(d$poverty_rate, d$novehicle_rate, use = "complete.obs")          # tracts
+cor(county_both$poverty_rate_county, county_both$novehicle_rate_county)  # counties
+```
 
 Compare that to the **wrong** aggregation, to see how far off averaging rates can
 be:
@@ -277,8 +370,8 @@ wrong <- d |>
 county |> left_join(wrong, by = "county_geoid")
 ```
 
-Then look at a relationship at the county scale versus the tract scale (e.g.
-poverty vs. another indicator) and describe how it changes. Find one **tract**
+Describe how the poverty / no-vehicle relationship changes between the tract
+and county scales. Find one **tract**
 whose story disappears or reverses once it's blended into its county — that is
 the **ecological fallacy / MAUP** in your own data.
 
@@ -327,6 +420,8 @@ rating from the indicators you defend here:
   *and* bivariate).
 - **`metadata/indicator_decisions.md`** — keep/drop with explicit reasons
   (need indicators and access).
+- **`R/county_rate.R`** and **Entry 1 of `metadata/ai_use_log.md`** — your
+  AI-written function, the prompt you sent, and how you verified it.
 - Saved figures in `figures/`.
 
 Together these are the exploratory half of the Module 2 assignment; next lab
