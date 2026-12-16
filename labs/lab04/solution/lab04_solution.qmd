@@ -1,0 +1,313 @@
+---
+title: "GEOG 415 — Lab 4 SOLUTION / TA answer key"
+subtitle: "Construct and challenge Rating v0.1"
+format:
+  html:
+    toc: true
+execute:
+  eval: false     # set TRUE inside a project that has the Lab 1, 3 and 4 files
+  echo: true
+---
+
+<!--
+INSTRUCTOR / TA ONLY — not distributed to students.
+
+Reference run for Lab 4, following the handout section by section. Run it from
+inside a student-shaped project that has data_raw/tn_tract_analysis.csv,
+tn_tracts.gpkg, tn_health_centers.gpkg, R/score_tracts.R and _quarto.yml (the
+Lab 1, 3 and 4 packages). It writes nothing to the project.
+
+Teams choose their OWN indicators, missing-data rule and design change, so their
+numbers will differ from these. This key uses the handout's example set and
+works through BOTH kinds of allowed change (a reweighting and an added
+indicator), so TAs can see what each typically does.
+-->
+
+```{r setup}
+library(tidyverse)
+library(sf)
+
+source("R/score_tracts.R")
+
+d <- read_csv("data_raw/tn_tract_analysis.csv", show_col_types = FALSE) |>
+  mutate(GEOID = as.character(GEOID), county_geoid = as.character(county_geoid))
+tracts <- st_read("data_raw/tn_tracts.gpkg", quiet = TRUE)
+hc     <- st_read("data_raw/tn_health_centers.gpkg", quiet = TRUE)
+
+# All five need candidates get percentiles, so an alternative can ADD one
+# without recomputing anything. The baseline uses the handout's example set.
+all_need <- c("poverty_rate", "novehicle_rate", "uninsured_pct",
+              "age65_pct", "disability_pct")
+kept     <- c("poverty_rate", "novehicle_rate", "uninsured_pct", "disability_pct")
+```
+
+## Directions
+
+All five need indicators point the same way (higher value = more need), so no
+percentile is flipped. Full credit still requires the direction to be **stated**
+for every input in the scoring specification.
+
+## Percentiles
+
+```{r percentiles}
+pct <- d |>
+  select(GEOID, all_of(all_need)) |>
+  mutate(across(all_of(all_need), ~ 100 * percent_rank(.x)))
+
+summary(select(pct, -GEOID))
+```
+
+Each indicator runs 0–100 with a median near 50 by construction; the `NA`
+counts are the tracts where that indicator could not be computed.
+
+## Baseline (equal weights) and the hand check
+
+```{r baseline}
+w_base      <- setNames(rep(1, length(kept)), kept)
+max_missing <- 0                     # "not rated": any missing input -> no score
+
+rating <- score_tracts(pct, w_base, max_missing = max_missing)
+summary(rating$score)
+
+# Hand check: one complete tract, plain average vs the function.
+one <- pct |> select(GEOID, all_of(kept)) |> drop_na() |> slice(1)
+c(by_hand  = rowMeans(select(one, all_of(kept))),
+  function_ = rating$score[rating$GEOID == one$GEOID])
+```
+
+The two numbers must be identical. A team that cannot reproduce one score by
+hand has not understood the method — that is worth a conversation, not just a
+deduction.
+
+## Missing data
+
+```{r missing}
+count(rating, n_used)                # how many inputs each tract actually has
+count(rating, rated = !is.na(score))
+
+# The alternative rule, for comparison:
+r_relaxed <- score_tracts(pct, w_base, max_missing = 1)
+sum(is.na(r_relaxed$score))
+```
+
+With this indicator set, tracts are missing all, some, or none of their inputs;
+check whether the relaxed rule rates any additional tracts at all. If it does
+not, a team choosing "average what's there" should notice and say so — the rule
+then makes no difference for their set. Either rule is acceptable **if it is
+justified and the unrated tracts are counted and shown**, never dropped.
+
+```{r save-shape}
+rating_v01 <- pct |>
+  select(GEOID, all_of(kept)) |>
+  rename_with(~ paste0(.x, "_pctl"), all_of(kept)) |>
+  left_join(rating, by = "GEOID") |>
+  left_join(select(d, GEOID, tract_name, county_geoid, total_population), by = "GEOID")
+
+count(rating_v01, quintile)           # five near-equal groups + NA (not rated)
+```
+
+## Rating map
+
+```{r map}
+rmap <- tracts |>
+  select(GEOID) |>
+  left_join(rating_v01, by = "GEOID") |>
+  mutate(quintile = factor(quintile, levels = 1:5,
+                           labels = c("1 (lowest)", "2", "3", "4", "5 (highest)")))
+
+ggplot(rmap) +
+  geom_sf(aes(fill = quintile), color = NA) +
+  scale_fill_brewer(palette = "YlOrRd", na.value = "grey90",
+                    name = "Rating v0.1\nquintile") +
+  labs(title = "Rating v0.1 (example indicator set)",
+       subtitle = "Equal-weight average of indicator percentiles; grey = not rated") +
+  theme_minimal()
+```
+
+## Highest and lowest ten
+
+```{r extremes}
+rating_v01 |> slice_min(rank, n = 10) |>
+  select(GEOID, tract_name, total_population, score)
+rating_v01 |> slice_max(rank, n = 10) |>
+  select(GEOID, tract_name, total_population, score)
+```
+
+Look for very small populations among the extremes: a tract of a handful of
+residents can score at either end on rates computed from almost no one. Strong
+answers flag these as places whose score says little about community need.
+
+## Decomposition: three illustrative "surprising" tracts
+
+Teams pick their own. For the key, three are chosen by rule so they are
+reproducible: (1) the priority tract whose components are most uneven (driven
+by one or two extremes), (2) a tract in the top tenth on poverty that is **not**
+a priority tract, and (3) the highest-scoring tract.
+
+```{r decompose}
+pctl_cols <- paste0(kept, "_pctl")
+
+uneven <- rating_v01 |>
+  filter(priority) |>
+  rowwise() |>
+  mutate(spread = max(c_across(all_of(pctl_cols))) - min(c_across(all_of(pctl_cols)))) |>
+  ungroup() |>
+  slice_max(spread, n = 1, with_ties = FALSE)
+
+poor_not_priority <- rating_v01 |>
+  filter(poverty_rate_pctl >= 90, !priority) |>
+  slice_max(poverty_rate_pctl, n = 1, with_ties = FALSE)
+
+top <- rating_v01 |> slice_min(rank, n = 1, with_ties = FALSE)
+
+picks <- bind_rows(uneven, poor_not_priority, top) |> pull(GEOID)
+
+rating_v01 |>
+  filter(GEOID %in% picks) |>
+  pivot_longer(ends_with("_pctl"), names_to = "indicator", values_to = "percentile") |>
+  ggplot(aes(percentile, indicator)) +
+  geom_col() +
+  facet_wrap(~ paste(GEOID, "| score", round(score))) +
+  xlim(0, 100) +
+  theme_minimal()
+```
+
+What to look for in student answers: a high-poverty tract can miss the top 20%
+when its other components are low — the average dilutes a single extreme. That
+is the equal-weight design working as specified, and teams should say whether
+they think it is the right behavior.
+
+## Sensitivity: both kinds of change
+
+```{r compare-fn}
+compare_ratings <- function(base, alt) {
+  comp <- base |>
+    select(GEOID, score_base = score, rank_base = rank, q_base = quintile) |>
+    inner_join(select(alt, GEOID, score_alt = score, rank_alt = rank, q_alt = quintile),
+               by = "GEOID") |>
+    filter(!is.na(score_base), !is.na(score_alt))
+  list(
+    summary = comp |> summarise(
+      spearman         = cor(score_base, score_alt, method = "spearman"),
+      tracts           = n(),
+      changed_quintile = sum(q_base != q_alt),
+      entered_top20    = sum(q_alt == 5 & q_base != 5),
+      left_top20       = sum(q_base == 5 & q_alt != 5)),
+    table  = comp |> count(q_base, q_alt) |>
+      pivot_wider(names_from = q_alt, values_from = n, values_fill = 0,
+                  names_prefix = "alt_q"),
+    movers = comp |> mutate(rank_shift = rank_base - rank_alt) |>
+      slice_max(abs(rank_shift), n = 5)
+  )
+}
+```
+
+**(A) Weight:** uninsurance counts double.
+
+```{r sens-weight}
+w_A <- w_base
+w_A["uninsured_pct"] <- 2
+sens_A <- compare_ratings(rating, score_tracts(pct, w_A, max_missing = max_missing))
+sens_A
+```
+
+**(B) Inclusion:** add `age65_pct`.
+
+```{r sens-inclusion}
+w_B <- c(w_base, age65_pct = 1)
+sens_B <- compare_ratings(rating, score_tracts(pct, w_B, max_missing = max_missing))
+sens_B
+
+# Why B behaves as it does: age65 runs AGAINST the economic indicators.
+pct |> select(all_of(all_need)) |>
+  cor(use = "pairwise.complete.obs", method = "spearman") |> round(2)
+```
+
+Compare the two `summary` rows. An added indicator that is negatively related to
+the others pulls the ranking toward a different set of places, so expect (B) to
+move more tracts than (A); check the numbers rather than assuming it. In
+either case the key observation is the same: a rank correlation that looks high
+can coexist with many tracts entering or leaving the top 20%.
+
+## Is it measuring need, or poverty / rurality?
+
+```{r construct}
+pov <- rating_v01 |> left_join(select(d, GEOID, poverty_rate), by = "GEOID")
+cor(pov$score, pov$poverty_rate, method = "spearman", use = "complete.obs")
+
+dens <- tracts |>
+  st_drop_geometry() |>
+  select(GEOID, land_area_m2) |>
+  left_join(select(rating_v01, GEOID, score, total_population), by = "GEOID") |>
+  mutate(density_km2 = total_population / (land_area_m2 / 1e6))
+cor(dens$score, dens$density_km2, method = "spearman", use = "complete.obs")
+```
+
+Poverty is one of the four inputs here, so part of its correlation with the
+score is built in; strong answers say so. A near-zero density correlation means
+the score does not simply sort tracts by urban versus rural — but the map can
+still show both urban and rural clusters, so it is not evidence that geography
+does not matter.
+
+## Need versus access
+
+```{r access}
+centroids_m <- st_centroid(st_transform(tracts, 5070))   # warning is expected
+hc_m        <- st_transform(hc, 5070)
+nearest     <- st_nearest_feature(centroids_m, hc_m)
+
+access <- tibble(
+  GEOID = tracts$GEOID,
+  dist_nearest_km = as.numeric(
+    st_distance(centroids_m, hc_m[nearest, ], by_element = TRUE)) / 1000
+)
+far_cut <- quantile(access$dist_nearest_km, 0.8)
+
+need_access <- rating_v01 |>
+  left_join(access, by = "GEOID") |>
+  mutate(group = case_when(
+    is.na(score)                           ~ "Not rated",
+    priority  & dist_nearest_km >= far_cut ~ "High need, far",
+    priority                               ~ "High need, nearer",
+    dist_nearest_km >= far_cut             ~ "Lower need, far",
+    TRUE                                   ~ "Lower need, nearer"
+  ))
+
+far_cut
+count(need_access, group)
+```
+
+If need and distance were unrelated, about 20% of priority tracts would also be
+"far" (the cut is the farthest fifth of all tracts). Compare the observed share
+with that benchmark: it is a simple, honest way for students to say whether
+high-need tracts are more or less likely than average to be far from a center.
+
+```{r access-benchmark}
+need_access |>
+  filter(group %in% c("High need, far", "High need, nearer")) |>
+  summarise(priority_tracts = n(),
+            share_far       = mean(group == "High need, far"))
+```
+
+## Grading notes
+
+- **Method understood:** the hand check reproduces one score exactly; the team
+  can say in words what a score means (relative position among Tennessee
+  tracts, not an absolute amount of need).
+- **Directions stated** for every input, even though none is flipped.
+- **Missing-data rule** chosen, justified, and applied consistently to the
+  baseline and the alternative; unrated tracts counted and shown grey, never
+  silently dropped.
+- **Places, not rows:** extremes and decomposed tracts discussed as real places
+  (small populations, group quarters), with a judgment about how much confidence
+  each score deserves.
+- **Sensitivity:** one change, justified *before* looking at results; reports
+  the rank correlation **and** the quintile and top-20% movements, and states
+  whether the change alters who is prioritized. A team that reports only a high
+  correlation and concludes "robust" has missed the point of the exercise.
+- **Construct check:** addresses poverty and rurality explicitly, and notes the
+  built-in correlation when poverty is an input.
+- **Need vs access:** access kept out of the score; the comparison interpreted
+  with the centroid / straight-line / capacity limitations from Lab 3.
+- **Specification:** another team could rebuild the rating from
+  `metadata/scoring_specification.md` alone.
