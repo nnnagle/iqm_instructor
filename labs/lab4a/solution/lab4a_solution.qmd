@@ -1,0 +1,390 @@
+---
+title: "GEOG 415 — Lab 4A SOLUTION / TA answer key"
+subtitle: "Fit and diagnose a simple linear model"
+format:
+  html:
+    toc: true
+execute:
+  eval: false     # set TRUE inside a project that has the Lab 1A, 2A, 2B, 3A and 3B files
+  echo: true
+---
+
+<!--
+INSTRUCTOR / TA ONLY — not distributed to students.
+
+Reference run for Lab 4A, following the handout section by section. Run it from
+inside a student-shaped project that has data_raw/tn_tract_analysis.csv,
+tn_places_tract.csv, tn_county_metro.csv, tn_tracts.gpkg and R/score_tracts.R
+(the Labs 1A, 2A, 2B, 3A and 3B packages). It rebuilds the example Rating v0.1
+itself, so it does not depend on a team's saved files, and it writes nothing
+to the project.
+
+Teams use their OWN rating and their Lab 3B outcome, so their numbers will
+differ. This key fits the handout's example (DIABETES) in full, then fits all
+five short-list outcomes so a TA can check any team. The last section lists the
+numbers this run produced.
+-->
+
+```{r setup}
+library(tidyverse)
+library(sf)
+library(broom)
+
+source("R/score_tracts.R")
+
+ids <- cols(GEOID = col_character(), county_geoid = col_character())
+
+d      <- read_csv("data_raw/tn_tract_analysis.csv", col_types = ids)
+places <- read_csv("data_raw/tn_places_tract.csv",
+                   col_types = cols(GEOID = col_character()))
+metro  <- read_csv("data_raw/tn_county_metro.csv",
+                   col_types = cols(county_geoid = col_character()))
+tracts <- st_read("data_raw/tn_tracts.gpkg", quiet = TRUE)
+
+all5        <- c("poverty_rate", "novehicle_rate", "uninsured_pct", "age65_pct", "disability_pct")
+kept        <- c("poverty_rate", "novehicle_rate", "uninsured_pct", "disability_pct")
+max_missing <- 0
+
+short_list <- c("GHLTH", "DIABETES", "BPHIGH", "COPD", "CHECKUP")
+```
+
+## Rebuild the example Rating v0.1 (as in Lab 2B)
+
+```{r rating-v01}
+pct <- d |>
+  select(GEOID, all_of(all5)) |>
+  mutate(across(all_of(all5), ~ 100 * percent_rank(.x)))
+
+w_v01 <- setNames(rep(1, length(kept)), kept)
+
+rating_v01 <- pct |>
+  select(GEOID, all_of(kept)) |>
+  rename_with(~ paste0(.x, "_pctl"), all_of(kept)) |>
+  left_join(score_tracts(pct, w_v01, max_missing = max_missing), by = "GEOID") |>
+  left_join(select(d, GEOID, tract_name, county_geoid, total_population), by = "GEOID")
+```
+
+## Discuss first: what to look for
+
+1. **"Raising the rating would raise the condition."** Good answers say the
+   model compares *different tracts* at one time; it says nothing about what
+   happens when one tract changes. Strong answers add that the rating is a
+   summary of conditions, not something anyone can "raise", and that the
+   relationship could come from something both depend on.
+2. **One city far above the model.** No single right answer. Credit answers that
+   treat it as a finding about the model's limits (the score leaves out
+   something that matters in that city), say who would want to know (health
+   departments, funders using the rating there), and do not jump to a cause.
+
+## The modeling question: what good looks like
+
+A full answer names the response with units (percentage points of adults), the
+predictor (score, 0–100), what the slope would mean in words, one appropriate
+use (describing how closely the rating tracks the outcome; finding where it
+does not) and one inappropriate use (predicting a single tract; any "what if
+the score changed" claim). Weak answers restate the code ("regress value on
+score") or omit the inappropriate use.
+
+## Model 1 in full (the handout's example, DIABETES)
+
+```{r fit}
+outcome <- "DIABETES"
+
+dat <- places |>
+  filter(measureid == outcome) |>
+  select(GEOID, value, ci_low, ci_high) |>
+  inner_join(select(rating_v01, GEOID, tract_name, county_geoid,
+                    total_population, score, priority),
+             by = "GEOID") |>
+  filter(!is.na(score))
+
+m1    <- lm(value ~ score, data = dat)
+coefs <- tidy(m1, conf.int = TRUE)
+coefs
+glance(m1) |> select(r.squared, sigma, nobs)
+
+10 * coefs$estimate[2]                            # per 10 score points
+range(dat$score)
+predict(m1, newdata = tibble(score = c(20, 80)))
+```
+
+Model interpretation for the example (teams' wording will differ):
+
+> Tracts that score 10 points higher on Rating v0.1 have, on average, about 1.2
+> percentage points more adults with diagnosed diabetes (95% CI about 1.1 to 1.2
+> per 10 points; p < 0.001). A typical tract scoring 20 is described as having
+> about 11% of adults with diabetes, and one scoring 80 about 18%. The intercept
+> (about 8.9%) is the line at a score of 0; the lowest score is 1.4, so it sits
+> at the edge of the data. The score describes about 39% of the tract-to-tract
+> variation in diabetes; a typical tract is about 3 points from the line.
+
+Common mistakes to watch for:
+
+- **Variables reversed:** `lm(score ~ value)` describes the score by the outcome.
+  The slope is then in score points per percentage point and does not answer
+  the question.
+- **Slope per one point** reported as if it were large or small without scaling;
+  or the slope read as a percent ("0.12%") in place of percentage points.
+- **Causal language:** "increasing the score increases diabetes".
+- **R² read as a share of tracts** ("39% of tracts are explained") in place of a
+  share of the *variation*.
+- **R² read as the strength of the evidence.** A low R² does not make the slope
+  doubtful, and a high one does not validate the rating.
+- **"p = 0"** for `p < 2e-16`. Report "p < 0.001".
+
+## Diagnostics: model answers (example)
+
+```{r diagnostics}
+par(mfrow = c(2, 2))
+plot(m1)
+par(mfrow = c(1, 1))
+```
+
+What the example shows, and what a good answer says:
+
+- **Residuals vs Fitted (linearity).** The red line is nearly flat, with a
+  slight downward drift, but the scatter plot's loess curve bends upward above
+  a score of about 60: diabetes rises faster at the top of the rating than the
+  straight line allows. A good answer reports the bend and says the single slope
+  averages a rate that changes along the score. That is the problem a
+  transformation in 4B addresses.
+- **Q-Q (normality).** Both tails peel away from the line, the upper tail more:
+  there are more very large positive residuals than a Normal distribution would
+  give. Good answers say this matters little for the slope's interval with about
+  1,700 tracts, but would matter for describing how far one tract might fall
+  from the line.
+- **Scale-Location (constant variance).** The red line rises: the spread of the
+  residuals grows with the fitted value (a fan shape). Good answers say the
+  reported standard errors may be wrong and that the line describes low-score
+  tracts more precisely than high-score ones.
+- **Residuals vs Leverage (influence).** No tract approaches the Cook's distance
+  lines (they do not appear in the plot). Influence is not a problem here.
+- **Independence** has no plot: it is judged from the map.
+
+Accept other reasonable readings for other outcomes; check the per-outcome
+table below for what each one shows.
+
+## Influential tracts
+
+```{r influence}
+res <- augment(m1, data = dat)
+
+top5 <- slice_max(res, .cooksd, n = 5)
+top5 |> select(tract_name, score, value, .fitted, .resid, .cooksd)
+
+m1_without <- lm(value ~ score, data = filter(dat, !GEOID %in% top5$GEOID))
+c(with = coef(m1)[["score"]], without = coef(m1_without)[["score"]])
+```
+
+The slope moves from about 0.117 to 0.114. The five most influential tracts are
+all in Shelby County, with high scores and much more diabetes than predicted.
+The expected conclusion: no handful of tracts drives the result. Credit teams
+that notice the influential tracts are also the largest residuals and are
+clustered.
+
+## The geography of the residuals
+
+```{r residual-map}
+tracts |>
+  select(GEOID) |>
+  left_join(select(res, GEOID, .resid), by = "GEOID") |>
+  ggplot() +
+  geom_sf(aes(fill = .resid), color = NA) +
+  scale_fill_gradient2(low = "#2166ac", mid = "grey95", high = "#b2182b",
+                       midpoint = 0, na.value = "grey60") +
+  theme_void()
+
+res |>
+  left_join(select(metro, county_geoid, metro_status), by = "county_geoid") |>
+  group_by(metro_status) |>
+  summarise(n = n(), mean_residual = mean(.resid), sd_residual = sd(.resid))
+
+# Mean residual by county, larger counties only (a TA check; not in the handout)
+res |>
+  left_join(select(metro, county_geoid, county_name), by = "county_geoid") |>
+  group_by(county_name) |>
+  summarise(n = n(), mean_residual = mean(.resid)) |>
+  filter(n >= 40) |>
+  arrange(mean_residual)
+```
+
+What a good answer sees in the example:
+
+- **Clustering is obvious.** Memphis (Shelby County) is solid red: the model is
+  too low there (county mean residual about +2.4 points), and all ten largest
+  positive residuals are Shelby tracts. Nashville (Davidson, about −2.7),
+  Clarksville (Montgomery, about −2.7) and Murfreesboro (Rutherford, about −1.7)
+  are blue on average. Rural areas lean slightly red.
+- **By metro status** the mean residual rises from about −0.1 (metropolitan) to
+  +0.2 (micropolitan) and +0.4 (outside any CBSA) points: small for diabetes,
+  much larger for high blood pressure and COPD (see the table below). Credit
+  teams that note the metropolitan average hides cities that go in opposite
+  directions.
+- **Consequence for the interval.** Clustered residuals mean neighboring tracts
+  are not independent, so the effective sample size is smaller than the number
+  of tracts and the slope's interval is too narrow (Clifford, Richardson &
+  Hémon, 1989, *Biometrics* 45:123–134). Teams should say so without inventing
+  a size for the effect.
+
+### The largest negative residuals: a check TAs can show
+
+The tracts with the lowest diabetes relative to their score have very few older
+residents:
+
+```{r young-tracts}
+res |>
+  left_join(select(d, GEOID, age65_pct, poverty_rate), by = "GEOID") |>
+  slice_min(.resid, n = 10) |>
+  select(tract_name, .resid, age65_pct, poverty_rate)
+
+median(d$age65_pct, na.rm = TRUE)   # state median share aged 65+
+
+res |>
+  left_join(select(d, GEOID, age65_pct), by = "GEOID") |>
+  summarise(r = cor(.resid, age65_pct, use = "complete.obs"))
+```
+
+In the example, the ten most negative residuals have 0.1% to 13% of residents
+aged 65 and over, against a state median of about 18%, and several have very
+high poverty rates. Several are in counties that contain universities (Knox,
+Davidson, Putnam, Weakley). Across all tracts, the residual's correlation with
+the share aged 65+ is about 0.37. These facts are consistent with tracts where
+many residents are young adults, including students. That is a **hypothesis**:
+check a tract's location on a map before saying it is a campus area. One
+documented fact helps explain how a young tract gets a high poverty rate: the
+Census Bureau determines poverty status for students living off campus, but
+people in college dormitories are excluded from the poverty universe.
+
+This is a natural candidate for the Lab 4B predictor (age), and it applies even
+to teams that kept `age65_pct` in their rating, since there it is one
+equal-weighted input among several. Do not give it to teams as the answer;
+credit teams that find it.
+
+### Missing processes: what to accept
+
+Accept any candidate that (1) varies from place to place, (2) plausibly affects
+the outcome, (3) is not in the team's rating, and (4) is stated as something to
+check. Examples: age structure; urban vs. rural setting; region of the state;
+differences in how PLACES estimates are produced across places; population
+composition. Penalize claims stated as findings ("Memphis has more diabetes
+because of X") and explanations that rely on stereotypes about a place or a
+group.
+
+## All five short-list outcomes
+
+The same model for every outcome a team could choose. A plain loop, one row per
+outcome.
+
+```{r short-list}
+rows <- list()
+
+for (o in short_list) {
+  dat_o <- places |>
+    filter(measureid == o) |>
+    select(GEOID, value) |>
+    inner_join(select(rating_v01, GEOID, county_geoid, score), by = "GEOID") |>
+    filter(!is.na(score))
+
+  m   <- lm(value ~ score, data = dat_o)
+  t   <- tidy(m, conf.int = TRUE)
+  g   <- glance(m)
+  a   <- augment(m, data = dat_o) |>
+    left_join(select(metro, county_geoid, metro_status), by = "county_geoid")
+  top <- slice_max(a, .cooksd, n = 5)
+  m_w <- lm(value ~ score, data = filter(dat_o, !GEOID %in% top$GEOID))
+
+  rows[[o]] <- tibble(
+    outcome          = o,
+    intercept        = t$estimate[1],
+    slope_per_10     = 10 * t$estimate[2],
+    ci_low_per_10    = 10 * t$conf.low[2],
+    ci_high_per_10   = 10 * t$conf.high[2],
+    r_squared        = g$r.squared,
+    sigma            = g$sigma,
+    slope_without_top5_per_10 = 10 * coef(m_w)[["score"]],
+    max_cooksd       = max(a$.cooksd),
+    resid_metro      = mean(a$.resid[a$metro_status == "Metropolitan"]),
+    resid_micro      = mean(a$.resid[a$metro_status == "Micropolitan"]),
+    resid_outside    = mean(a$.resid[a$metro_status == "Outside any CBSA"])
+  )
+}
+
+bind_rows(rows) |> print(width = Inf)
+```
+
+What a TA should expect, outcome by outcome (example rating):
+
+- **GHLTH.** The best fit (R² about 0.60); the slope is about 2.6 points per 10.
+  The same Memphis and university-area pattern as diabetes.
+- **DIABETES.** As above.
+- **BPHIGH.** R² about 0.29; the clearest urban–rural pattern: mean residuals
+  about −0.6 (metropolitan), +1.7 (micropolitan) and +2.5 (outside any CBSA).
+  Teams should name rurality as a candidate missing process.
+- **COPD.** R² about 0.42; a similar rural pattern (about −0.5, +1.4, +1.6).
+- **CHECKUP.** R² about 0.01; the slope is about 0.1 points per 10 and its
+  interval excludes zero. The model describes almost nothing. A good answer
+  says the score and checkups are nearly unrelated across tracts, and that the
+  diagnostics and residual map describe the outcome's own geography more than
+  any failure of a relationship. This team needs extra help choosing a Lab 4B
+  predictor.
+
+## Report: what Part A should contain
+
+- **Modeling question:** all parts, written before the results.
+- **Data:** outcome and predictor with source and year; number of tracts; the
+  excluded tracts.
+- **Results:** slope per 10 points, interval, p-value, in that order; fitted
+  values at two scores; intercept and whether it is an extrapolation; R² and
+  sigma in words; inline R for numbers.
+- **Diagnostics:** one paragraph per plot, each naming the assumption and the
+  consequence; independence named as the unplotted assumption.
+- **Influence:** top five, slope with and without, conclusion.
+- **Residual geography:** map; clustering described with named places; metro
+  table interpreted; three tracts written up to the worked example's standard
+  (location, numbers, PLACES limits, a hypothesis, what cannot be said); one or
+  two candidate missing processes; the consequence of clustering for the
+  interval.
+- **What Model 1 leaves out:** one paragraph tied to how the rating would be
+  used.
+- **Limitations:** at least two new rows.
+
+## Grading notes
+
+- **Question before model:** the modeling question exists and matches the model.
+- **Units and scale:** slope in percentage points, scaled to a meaningful
+  difference in score.
+- **No causal language** anywhere in the interpretation.
+- **Order:** size, interval, p-value.
+- **R² interpreted correctly**, and not used as a verdict on the rating.
+- **Each diagnostic plot tied to an assumption and a consequence.** Credit honest
+  "slight" or "none" findings; penalize boilerplate that does not match the team's
+  plots.
+- **Residuals as places:** named locations, numbers checked, hypotheses not
+  claims, no stereotypes.
+- **Clustering connected to uncertainty:** the interval is too narrow if
+  residuals cluster.
+- **Reproducible:** the script rebuilds `model1.rds`, `model1_residuals.csv`,
+  `model1_coefficients.csv` and the three figures; the report renders from saved
+  files.
+
+## Reference results (TN, ACS 2020–2024, PLACES 2024 release, example rating)
+
+From the rendered reference run (December 2026). Use it to sanity-check a
+team's output, not as an answer key: teams with other choices get other numbers.
+
+| Quantity | Reference value |
+|----------|-----------------|
+| Tracts in the model | 1,675 (score range 1.4 to 96.6) |
+| DIABETES: intercept; slope per 10 points (95% CI) | 8.88; 1.17 (1.10 to 1.24) |
+| DIABETES: R²; sigma | 0.39; 3.09 points |
+| DIABETES: fitted at score 20 / 80 | 11.2% / 18.2% |
+| DIABETES: slope per 10 without the top 5 Cook's distance tracts | 1.14 (max Cook's distance 0.030) |
+| DIABETES: mean residual, metro / micro / outside CBSA | −0.09 / +0.22 / +0.45 |
+| DIABETES: county mean residual, Shelby / Davidson / Montgomery | +2.41 / −2.74 / −2.65 |
+| DIABETES: largest positive / negative residual | +15.4 (Shelby tract 6) / −13.4 (Davidson tract 165) |
+| DIABETES: correlation of residual with share aged 65+ | 0.37 |
+| GHLTH: slope per 10; R² | 2.61; 0.60 |
+| BPHIGH: slope per 10; R²; metro / micro / outside residual | 1.76; 0.29; −0.62 / +1.71 / +2.54 |
+| COPD: slope per 10; R²; metro / micro / outside residual | 0.98; 0.42; −0.46 / +1.39 / +1.64 |
+| CHECKUP: slope per 10 (95% CI); R² | 0.12 (0.07 to 0.18); 0.01 |
+| Stroke (the report's worked example): slope per 10; R² | 0.45; 0.44 |
