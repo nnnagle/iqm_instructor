@@ -275,7 +275,7 @@ accurate. **Accuracy hides the errors that matter** when one outcome is rare.
 Sensitivity and precision tell you more: how many of the high-burden tracts were
 found, and how many of the flagged tracts deserved it.
 
-## Flag the same number of tracts as the rating
+## Flag about as many tracts as the rating
 
 A threshold of 0.5 is a convention, not a decision. A program that can serve 20%
 of tracts would flag the 20% with the highest predicted probabilities. The rating
@@ -298,14 +298,28 @@ performance
 (The last row turns the rating's TRUE/FALSE priority flag into 1/0, so a
 threshold of 1 flags exactly the priority tracts.)
 
+**Check that the comparison is fair.** The rating flags 20% of *all* tracts,
+not 20% of the test set. How many of its priority tracts land in the test set
+depends on the random split, so it can flag more or fewer test tracts than the
+model. Count the tracts each row flags:
+
+```r
+performance |> select(method, tp, fp) |> mutate(flagged = tp + fp)
+```
+
+If the two rows flag different numbers, the one that flags more will tend to
+find more high-burden tracts just by flagging more. Then compare precision
+(the share of flagged tracts that are high-burden) as well as tracts found.
+
 Answer, in writing:
 
 1. Which threshold finds more of the high-burden tracts? What does it cost in
    false positives? Which would you choose for the outreach program in "Discuss
    first", and why?
 2. Does the logistic model predict the high-burden tracts better than the rating
-   alone? By how much, in tracts found? Remember that the model uses the score
-   *plus* your other predictors.
+   alone? By how much, in tracts found and in precision? Did the two flag the
+   same number of test tracts? Remember that the model uses the score *plus*
+   your other predictors.
 3. If the model does better, which of its predictors is doing the work? If it
    does no better, what does that tell you about the rating?
 

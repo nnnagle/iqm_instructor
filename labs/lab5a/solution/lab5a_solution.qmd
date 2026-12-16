@@ -159,9 +159,10 @@ Model answers for the three questions (example):
    false positives. Either choice is acceptable if it is tied to the costs named
    in "Discuss first".
 2. **Model vs. rating.** For diabetes the model does **not** beat the rating:
-   flagging the same number of tracts, the rating finds 53 and the model 52. A
-   good answer reports this plainly and does not call the model better because
-   it has more predictors.
+   on this split both flag 101 test tracts, and the rating finds 53 and the
+   model 52 (precision 0.52 vs. 0.51). A good answer checks the number flagged,
+   reports the result plainly, and does not call the model better because it
+   has more predictors.
 3. **What that means.** Adding age and density, which improved the Module 4
    description of diabetes, does not improve the prediction of which tracts are
    in the top 20% on this split; the score already carries most of the
@@ -396,8 +397,9 @@ preview of the idea of cross-validation.
   evaluation (check that `predict()` uses `newdata = test`).
 - **Accuracy read against the "no tract" baseline.**
 - **Sensitivity and precision interpreted in tracts,** not just decimals.
-- **Model compared with the rating on the same test tracts,** at the same number
-  flagged, and the result reported honestly.
+- **Model compared with the rating on the same test tracts,** with the number
+  each flags checked (and precision compared if they differ), and the result
+  reported honestly.
 - **Errors by place,** with named places and who bears the cost.
 - **AI exercise** follows all five protocol steps, with the team's own tests;
   NA/NaN checked by eye.
