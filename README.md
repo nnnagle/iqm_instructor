@@ -69,7 +69,7 @@ Do not commit the key or ship it in a student package.
 ## Build
 
 ```sh
-Rscript build.R          # build all implemented labs (currently lab1a-lab2b)
+Rscript build.R          # build all implemented labs (currently lab1a-lab3a)
 Rscript build.R lab1a    # build one lab
 ```
 
@@ -115,6 +115,11 @@ A lab may also carry a `solution/` folder — an instructor/TA answer key (e.g.
 referenced by any manifest, so it never ships to students; only its rendered
 output is git-ignored.
 
-Lab 1B onward, students acquire data themselves (`tidycensus` + the HRSA CSV), so
-those labs ship no data — only a handout and templates. Each student needs a free
-Census API key in `~/.Renviron` (see `labs/lab1b/templates/Renviron.example`).
+In Lab 1B students acquire the data themselves (`tidycensus` + the HRSA CSV), so
+each student needs a free Census API key in `~/.Renviron` (see
+`labs/lab1b/templates/Renviron.example`). Later labs that need a common dataset
+build it here and ship it in `data_raw/`, so no student is blocked by an earlier
+lab: Lab 2A ships the analysis-ready tract table (`data/analytic.R`) and the HRSA
+points (`data/hrsa.R`); Lab 3A ships the same estimates paired with their margins
+of error and a county metro-status lookup (`data/analytic_moe.R`). Lab 1B and
+Lab 2B ship no data.

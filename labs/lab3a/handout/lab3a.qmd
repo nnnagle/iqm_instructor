@@ -1,0 +1,640 @@
+---
+title: "GEOG 415 — Lab 3A"
+subtitle: "Audit the uncertainty in Rating v0.1"
+format:
+  pdf:
+    toc: true
+    number-sections: true
+    geometry: margin=1in
+  html:
+    toc: true
+    number-sections: true
+execute:
+  eval: false
+  echo: true
+---
+
+# Where this lab fits
+
+Module 3 asks one question: **how sure are we?**
+
+Every input to Rating v0.1 is an *estimate* from the American Community Survey
+(ACS), a sample survey. A different sample of households would have produced
+different numbers, and the Census Bureau publishes a **margin of error (MOE)**
+with every estimate to say how different. Until now you have treated the
+estimates as if they were exact. This lab puts the uncertainty back in, in two
+steps:
+
+1. **The inputs.** How uncertain is each indicator, in each tract? Where is it
+   least reliable, and for which kinds of places?
+2. **The rating.** If the inputs are that uncertain, how much would the rating —
+   and the top-20% priority list — change? Which tracts are priority no matter
+   what, and which are priority only by luck of the sample?
+
+Three rules for the whole lab:
+
+- **Never silently drop a hard case.** Unreliable estimates get *flagged*, not
+  deleted. They stay in the data and on the map.
+- **Map uncertainty separately from the estimate.** One map shows the value; a
+  second map shows how much to trust it.
+- **Say how sure you are entitled to sound.** A rating that cannot tell two
+  tracts apart should not be presented as if it can.
+
+## Discuss first (before any code)
+
+With your team, write one sentence each:
+
+1. A tract's poverty rate is 24%, with a margin of error of ±7 percentage points.
+   What would you be willing to say about that tract's poverty — and what would
+   you not?
+2. A program will fund the top 20% of tracts on your rating. Which is worse: a
+   tract that is funded but did not truly belong in the top 20%, or a tract that
+   truly belonged but was left out? Who bears the cost of each mistake?
+
+# Add this week's files to your project
+
+Same drag-in workflow as before. This week's `project_files.zip` contains:
+
+- `data_raw/tn_tract_moe.csv` — the **same** tract estimates you have used since
+  Lab 2A, now each paired with its ACS margin of error (columns ending `_moe`).
+- `data_raw/tn_county_metro.csv` — each Tennessee county's metropolitan status
+  (Metropolitan, Micropolitan, or Outside any CBSA), from the federal (OMB) July
+  2023 delineation, as published by the Census Bureau. A **CBSA** (core-based
+  statistical area) is a county-based metropolitan or micropolitan area.
+- `R/acs_uncertainty.R` — two short, commented functions, `moe_proportion()` and
+  `simulate_rating()`. We read both together below.
+- `report/uncertainty_evidence_brief.qmd` — your **Module 3 brief**. You start it
+  in this lab and finish it in Lab 3B. It contains worked examples: read them
+  first; they show the standard expected for every section.
+
+Do the work in a new numbered script — the next number in your run order, e.g.
+`05_uncertainty.R`. It reads your saved Rating v0.1 and the new files, and saves
+its results to `data_processed/`, `figures/` and `tables/`.
+
+# Set up
+
+```r
+library(tidyverse)
+library(sf)
+
+source("R/score_tracts.R")
+source("R/acs_uncertainty.R")
+
+# Read the IDs as text (as in every lab since 1A) so they join to the tracts.
+ids <- cols(GEOID = col_character(), county_geoid = col_character())
+
+rating_v01 <- read_csv("data_processed/rating_v01.csv", col_types = ids)
+moe        <- read_csv("data_raw/tn_tract_moe.csv", col_types = ids)
+metro      <- read_csv("data_raw/tn_county_metro.csv",
+                       col_types = cols(county_geoid = col_character()))
+tracts     <- st_read("data_raw/tn_tracts.gpkg")
+```
+
+Your Rating v0.1 file already records which indicators you kept: they are the
+columns ending in `_pctl`. Recover them, and copy your missing-data rule from
+your Lab 2B rating script:
+
+```r
+kept <- sub("_pctl$", "", grep("_pctl$", names(rating_v01), value = TRUE))
+kept
+
+max_missing <- 0   # copy the value your team used for Rating v0.1
+```
+
+# What a margin of error says
+
+Look at one tract's poverty numbers:
+
+```r
+moe |>
+  filter(GEOID == "47001020100") |>
+  select(GEOID, poverty_count, poverty_count_moe,
+         poverty_universe, poverty_universe_moe)
+```
+
+The ACS estimates that 665 people in this tract are below the poverty line, with
+a margin of error of 220. Read this as a **90% confidence interval**: 665 − 220
+to 665 + 220, or 445 to 885 people. All ACS margins of error are published at
+the 90% confidence level.
+
+"90% confidence" describes the *method*, not this one interval: if the survey
+were repeated many times, with a new sample each time, intervals built this way
+would contain the true value about 90% of the time. Any single interval either
+contains the true value or does not; we cannot know which.
+
+The **standard error (SE)** is the more basic quantity. It is the standard
+deviation of the estimate across all the samples the survey *could* have drawn —
+the spread of its **sampling distribution**. The Census Bureau converts between
+the two with one constant:
+
+$$
+\text{SE} = \frac{\text{MOE}}{1.645}
+$$
+
+(1.645 is the value that leaves 5% in each tail of a Normal distribution, so
+±1.645 SE covers the middle 90%.) For this tract, SE = 220 / 1.645, or about 134 people.
+
+# Margins of error for the rates you computed
+
+The three subject-table percents (`uninsured_pct`, `age65_pct`,
+`disability_pct`) arrive from the Census Bureau with published MOEs, in the
+same units as the estimate (percentage points).
+
+Your two **rates** do not. You computed `poverty_rate` and `novehicle_rate`
+yourself by dividing one estimate by another, and *both* the numerator and the
+denominator carry error. The Census Bureau gives an approximate formula for the
+MOE of a proportion $p = \text{num}/\text{den}$ whose numerator is a subset of
+its denominator:
+
+$$
+\text{MOE}(p) = \frac{1}{\text{den}}\sqrt{\text{MOE}(\text{num})^2 - p^2 \times \text{MOE}(\text{den})^2}
+$$
+
+with two special cases: if the value under the square root is negative, use the
+same formula with a **plus** sign instead; and if $p = 1$, use
+$\text{MOE}(\text{num}) / \text{den}$. Open `R/acs_uncertainty.R` and read
+`moe_proportion()` with your team: it is this formula and these two rules, line
+by line.
+
+Compute both rates and their MOEs:
+
+```r
+u <- moe |>
+  mutate(
+    poverty_rate       = poverty_count / poverty_universe,
+    poverty_rate_moe   = moe_proportion(poverty_count, poverty_count_moe,
+                                        poverty_universe, poverty_universe_moe),
+    novehicle_rate     = novehicle_count / households,
+    novehicle_rate_moe = moe_proportion(novehicle_count, novehicle_count_moe,
+                                        households, households_moe)
+  )
+```
+
+**Prove it to yourself.** Work the formula by hand for tract 47001020100 and
+confirm the function agrees:
+
+```r
+one <- u |> filter(GEOID == "47001020100")
+p   <- one$poverty_count / one$poverty_universe
+sqrt(one$poverty_count_moe^2 - p^2 * one$poverty_universe_moe^2) /
+  one$poverty_universe                 # your hand calculation
+one$poverty_rate_moe                   # the function's answer
+```
+
+The poverty rate is about 0.235 ± 0.071: somewhere between roughly 16% and 31%,
+at 90% confidence. Then check how often the special cases occur in Tennessee:
+
+```r
+u |>
+  summarise(
+    poverty_negative_root   = sum(poverty_count_moe^2 -
+                                  poverty_rate^2 * poverty_universe_moe^2 < 0, na.rm = TRUE),
+    novehicle_negative_root = sum(novehicle_count_moe^2 -
+                                  novehicle_rate^2 * households_moe^2 < 0, na.rm = TRUE),
+    poverty_p_is_1          = sum(poverty_rate == 1, na.rm = TRUE),
+    novehicle_p_is_1        = sum(novehicle_rate == 1, na.rm = TRUE)
+  )
+```
+
+The rules exist because they *can* happen; whether they happen in this year's
+Tennessee tracts is something you check, not assume.
+
+# Relative uncertainty: the coefficient of variation
+
+An MOE of ±7 percentage points is huge for a rate near 5% and modest for a rate
+near 60%. The **coefficient of variation (CV)** puts uncertainty on a relative
+scale:
+
+$$
+\text{CV} = \frac{\text{SE}}{\text{estimate}}
+$$
+
+A CV of 0.25 means the standard error is a quarter of the estimate itself.
+Compute it for all five candidate indicators, in one long table with one row per
+tract × indicator:
+
+```r
+all5 <- c("poverty_rate", "novehicle_rate", "uninsured_pct", "age65_pct", "disability_pct")
+
+unc_long <- u |>
+  select(GEOID, county_geoid, total_population,
+         all_of(all5), all_of(paste0(all5, "_moe"))) |>
+  rename_with(~ paste0(.x, "_est"), all_of(all5)) |>
+  # Split names like "poverty_rate_est" / "poverty_rate_moe" into the indicator
+  # and the kind of value; ".value" makes est and moe their own columns.
+  pivot_longer(-c(GEOID, county_geoid, total_population),
+               names_to = c("indicator", ".value"),
+               names_pattern = "(.*)_(est|moe)") |>
+  mutate(se = moe / 1.645,
+         cv = se / est)
+
+unc_long |>
+  group_by(indicator) |>
+  summarise(median_cv = median(cv[is.finite(cv)], na.rm = TRUE),
+            cv_undefined = sum(is.infinite(cv)),   # estimate is exactly 0
+            missing = sum(is.na(est)))
+```
+
+Which indicators are most and least reliable at the tract level? Is that what you
+expected?
+
+## Where the CV breaks down
+
+The CV is a useful diagnostic, not a law. Look at its failures before you lean
+on it:
+
+- **An estimate of zero.** The CV divides by the estimate, so it is undefined
+  (`Inf`). The MOE is not zero: when an estimated count is zero, the Census
+  Bureau uses a special procedure to estimate its standard error. So "0" means
+  "the sample found none", not "there are none".
+
+  ```r
+  unc_long |> filter(is.infinite(cv)) |> count(indicator)
+  unc_long |> filter(is.infinite(cv)) |> arrange(total_population) |> head()
+  ```
+
+- **A small estimate.** A rare characteristic has a small estimate, so even a
+  modest MOE gives a large CV. The CV can call an estimate unreliable when the
+  absolute uncertainty is small.
+
+- **The same uncertainty, two CVs.** The share uninsured and the share insured
+  have the same standard error (one is 100 minus the other), but very different
+  CVs. Work an example: a tract with 10% uninsured and an SE of 3 points. What
+  is the CV of the uninsured share? Of the insured share? Which one is "reliable"?
+
+Write one sentence on each case in your brief. They matter for the next step,
+when your team turns the CV into a rule.
+
+# Map the estimate, then map the uncertainty
+
+Choose **one** of your kept indicators — ideally the least reliable one — and
+make two maps of it: the estimate, and its CV. Keep them as two maps: a single
+map that blends value and reliability is hard to read correctly.
+
+```r
+show <- "novehicle_rate"   # EXAMPLE ONLY: one of YOUR kept indicators
+
+show_map <- tracts |>
+  select(GEOID) |>
+  left_join(filter(unc_long, indicator == show), by = "GEOID")
+
+ggplot(show_map) +
+  geom_sf(aes(fill = est), color = NA) +
+  scale_fill_distiller(palette = "YlOrRd", direction = 1, na.value = "grey90",
+                       name = "Estimate") +
+  labs(title = paste("Estimate:", show), subtitle = "Grey = missing") +
+  theme_minimal()
+
+ggsave(paste0("figures/estimate_map_", show, ".png"), width = 10, height = 5, dpi = 300)
+```
+
+For the CV map, use classes, with a class of its own for the undefined CVs. The
+class breaks below are for **display only**; they are not reliability standards.
+
+```r
+show_map <- show_map |>
+  mutate(cv_class = case_when(
+    is.na(cv)       ~ NA_character_,
+    is.infinite(cv) ~ "Undefined (estimate = 0)",
+    TRUE            ~ as.character(cut(cv, c(0, 0.1, 0.2, 0.3, 0.5, 1, Inf),
+                                       include.lowest = TRUE))
+  ),
+  cv_class = factor(cv_class, levels = c("[0,0.1]", "(0.1,0.2]", "(0.2,0.3]", "(0.3,0.5]",
+                                         "(0.5,1]", "(1,Inf]", "Undefined (estimate = 0)")))
+
+ggplot(show_map) +
+  geom_sf(aes(fill = cv_class), color = NA) +
+  scale_fill_manual(values = c(RColorBrewer::brewer.pal(6, "Purples"), "black"),
+                    drop = FALSE, na.value = "grey90", name = "CV (SE / estimate)") +
+  labs(title = paste("Uncertainty:", show), subtitle = "Darker = less reliable; grey = missing") +
+  theme_minimal()
+
+ggsave(paste0("figures/cv_map_", show, ".png"), width = 10, height = 5, dpi = 300)
+```
+
+Put the two maps side by side. Where is the estimate high **and** reliable? High
+but unreliable? Would a reader who saw only the first map be misled anywhere?
+
+# Who gets the least reliable numbers?
+
+Uncertainty is not spread evenly. Compare it by **population size**:
+
+```r
+unc_long |>
+  filter(is.finite(cv), total_population > 0) |>
+  ggplot(aes(total_population, cv)) +
+  geom_point(alpha = 0.2, size = 0.6) +
+  geom_smooth(se = FALSE) +
+  scale_x_log10() +
+  coord_cartesian(ylim = c(0, 2)) +
+  facet_wrap(~ indicator) +
+  labs(x = "Tract population (log scale)", y = "CV") +
+  theme_minimal()
+
+ggsave("figures/cv_by_population.png", width = 9, height = 6, dpi = 300)
+```
+
+and by **geographic context**, using the county's metro status:
+
+```r
+unc_ctx <- unc_long |> left_join(metro, by = "county_geoid")
+
+unc_ctx |>
+  group_by(indicator, metro_status) |>
+  summarise(tracts        = n(),
+            median_pop    = median(total_population),
+            median_est    = median(est, na.rm = TRUE),
+            median_moe    = median(moe, na.rm = TRUE),
+            median_cv     = median(cv[is.finite(cv)], na.rm = TRUE),
+            .groups = "drop")
+```
+
+Look at the estimate, the MOE and the CV **together**. A group can have a lower
+CV because its MOEs are smaller, or because its estimates are larger. Which is
+it here? Do metro and non-metro tracts differ in the way you expected? Metro
+status is a county-level label: what does it hide about the tracts inside a
+county?
+
+# Your team's rule: when is an input too uncertain?
+
+Your team now decides when an input estimate is too uncertain to rely on. There
+is no single correct cutoff, so you choose one and defend it. First see what
+different cutoffs would do to **your** indicators:
+
+```r
+unc_long |>
+  filter(indicator %in% kept, !is.na(cv)) |>
+  group_by(indicator) |>
+  summarise(tracts    = n(),
+            `CV > 0.2`  = sum(cv > 0.2),
+            `CV > 0.3`  = sum(cv > 0.3),
+            `CV > 0.5`  = sum(cv > 0.5),
+            `CV > 1`    = sum(cv > 1),
+            undefined = sum(is.infinite(cv)))
+```
+
+(An undefined CV counts as "greater than" every cutoff here, because `Inf` is
+larger than any number.) A cutoff that flags almost every tract is not useful,
+and neither is one that flags none. Decide two things:
+
+```r
+cv_cutoff <- 0.5     # EXAMPLE ONLY: your team's cutoff
+flag_zero <- TRUE    # count an undefined CV (estimate = 0) as unreliable?
+```
+
+Then flag every input in every tract, and count the flags per tract:
+
+```r
+flags <- unc_long |>
+  filter(indicator %in% kept) |>
+  mutate(unreliable = case_when(
+    is.na(cv)       ~ NA,          # no estimate: handled by your missing-data rule
+    is.infinite(cv) ~ flag_zero,
+    TRUE            ~ cv > cv_cutoff
+  ))
+
+flag_counts <- flags |>
+  group_by(GEOID) |>
+  summarise(n_unreliable      = sum(unreliable, na.rm = TRUE),
+            unreliable_inputs = paste(indicator[unreliable %in% TRUE], collapse = ", "))
+
+rating_v01 |>
+  left_join(flag_counts, by = "GEOID") |>
+  filter(!is.na(score)) |>
+  count(priority, n_unreliable)
+```
+
+How many **priority** tracts rest on at least one unreliable input? On two or
+more? Write the rule, and the reason for it, in your brief: the cutoff, what you
+did with undefined CVs, and the alternatives you considered.
+
+# From input uncertainty to rating stability
+
+A flag tells you an *input* is uncertain. It does not tell you whether the
+*rating* is. A tract far above the top-20% line can survive a lot of noise; a
+tract sitting right at the line can flip with very little. To see what the input
+uncertainty does to the rating, we simulate it.
+
+Open `R/acs_uncertainty.R` and read `simulate_rating()` with your team before you
+run it. In each draw it:
+
+1. adds random noise to every estimate in every tract, with the noise's
+   standard deviation equal to that estimate's standard error;
+2. converts the noisy values to percentiles, exactly as in Lab 2B;
+3. scores them with `score_tracts()`, using your weights and your missing-data
+   rule;
+4. records each tract's rank and whether it landed in the top 20%.
+
+After hundreds of draws, a tract that is in the top 20% in almost every draw is
+**consistently priority**; one that lands there in some draws but not others is
+**uncertain**. The read-me at the top of the function lists its assumptions;
+you will need to state them in your brief.
+
+Build the inputs. The function needs each indicator and its standard error,
+all on the **0–1 proportion scale**, so the three percents are divided by 100.
+(That does not change any percentile: dividing every tract by 100 keeps the
+same order.)
+
+```r
+inputs <- u |>
+  transmute(
+    GEOID,
+    poverty_rate,                  poverty_rate_se   = poverty_rate_moe / 1.645,
+    novehicle_rate,                novehicle_rate_se = novehicle_rate_moe / 1.645,
+    uninsured_pct  = uninsured_pct / 100,  uninsured_pct_se  = uninsured_pct_moe / 1.645 / 100,
+    age65_pct      = age65_pct / 100,      age65_pct_se      = age65_pct_moe / 1.645 / 100,
+    disability_pct = disability_pct / 100, disability_pct_se = disability_pct_moe / 1.645 / 100
+  )
+
+w_v01 <- setNames(rep(1, length(kept)), kept)   # Rating v0.1: equal weights
+```
+
+**Check the machine before you trust it.** With every standard error set to zero
+there is no noise, so the simulation must reproduce Rating v0.1 exactly:
+
+```r
+no_noise <- inputs |> mutate(across(ends_with("_se"), ~ 0))
+check <- simulate_rating(no_noise, w_v01, max_missing = max_missing, n_draws = 2) |>
+  left_join(select(rating_v01, GEOID, rank, priority), by = "GEOID")
+
+all(check$rank_median == check$rank, na.rm = TRUE)            # should be TRUE
+all(check$share_priority == check$priority, na.rm = TRUE)     # should be TRUE
+```
+
+If either is `FALSE`, your `kept`, weights or `max_missing` do not match the
+Rating v0.1 you saved. Fix that before going on. Now the real run (it takes
+under a minute):
+
+```r
+sim <- simulate_rating(inputs, w_v01, max_missing = max_missing, n_draws = 500)
+```
+
+## Which tracts are stable?
+
+```r
+stab <- rating_v01 |>
+  select(GEOID, tract_name, county_geoid, total_population, score, rank, priority) |>
+  left_join(sim, by = "GEOID") |>
+  left_join(flag_counts, by = "GEOID") |>
+  mutate(stability = case_when(
+    is.na(share_priority)  ~ "Not rated",
+    share_priority >= 0.9  ~ "Consistently priority",
+    share_priority <= 0.1  ~ "Consistently not priority",
+    priority               ~ "Uncertain: priority in v0.1",
+    TRUE                   ~ "Uncertain: not priority in v0.1"
+  ))
+
+count(stab, stability)
+```
+
+The 90% and 10% lines are a convention for this lab, so every team's results can
+be compared; they are not a standard. If you argue for different ones, say why.
+
+Two of these groups matter most:
+
+- **Uncertain: priority in v0.1.** Your rating flags them, but in many plausible
+  versions of the data they fall out of the top 20%. They are candidates for
+  **false positives**.
+- **Uncertain: not priority in v0.1.** Your rating leaves them out, but in some
+  plausible versions they are in. They are candidates for **false negatives**.
+
+We say *candidates* because we never observe the true values; the simulation
+only tells us that the published estimates cannot settle the question.
+
+Map it:
+
+```r
+tracts |>
+  select(GEOID) |>
+  left_join(stab, by = "GEOID") |>
+  ggplot() +
+  geom_sf(aes(fill = stability), color = NA) +
+  scale_fill_manual(values = c("Consistently priority"           = "#b2182b",
+                               "Uncertain: priority in v0.1"     = "#ef8a62",
+                               "Uncertain: not priority in v0.1" = "#67a9cf",
+                               "Consistently not priority"       = "grey85",
+                               "Not rated"                       = "grey50"),
+                    breaks = c("Consistently priority", "Uncertain: priority in v0.1",
+                               "Uncertain: not priority in v0.1",
+                               "Consistently not priority", "Not rated")) +
+  labs(title = "How stable is the top-20% priority flag?",
+       subtitle = "Share of 500 simulated draws in which each tract was in the top 20%",
+       fill = NULL) +
+  theme_minimal()
+
+ggsave("figures/stability_map_v01.png", width = 10, height = 5, dpi = 300)
+```
+
+## What the top-20% line hides
+
+Plot every rated tract's rank in Rating v0.1 against the range of ranks it
+received across the draws. The dashed line is the top-20% cut:
+
+```r
+cut_rank <- max(stab$rank[stab$priority], na.rm = TRUE)
+
+stab |>
+  filter(!is.na(rank)) |>
+  ggplot(aes(x = rank)) +
+  geom_linerange(aes(ymin = rank_lo, ymax = rank_hi), alpha = 0.15) +
+  geom_point(aes(y = rank_median), size = 0.3) +
+  geom_hline(yintercept = cut_rank, linetype = "dashed") +
+  geom_vline(xintercept = cut_rank, linetype = "dashed") +
+  labs(x = "Rank in Rating v0.1 (1 = highest priority)",
+       y = "Rank across draws (median, and middle 90%)") +
+  theme_minimal()
+
+ggsave("figures/rank_intervals_v01.png", width = 8, height = 6, dpi = 300)
+
+summary(stab$rank_hi - stab$rank_lo)   # how wide are the rank intervals?
+
+# The widest intervals: what kinds of tracts are these?
+stab |>
+  slice_max(rank_hi - rank_lo, n = 5) |>
+  select(GEOID, tract_name, total_population, rank, rank_lo, rank_hi, unreliable_inputs)
+```
+
+A tract ranked 300th in v0.1 whose ranks run from 120 to 700 across the draws
+cannot honestly be called "more in need" than a tract ranked 400th. How wide are
+your intervals? What does that say about publishing exact ranks? Look up the
+tracts with the widest intervals: check their populations and their estimates,
+and reread the simulation's assumption about draws near 0.
+
+Finally, connect the two halves of the lab. Are the unstable tracts the ones
+with unreliable inputs?
+
+```r
+stab |>
+  filter(!is.na(share_priority)) |>
+  count(stability, has_unreliable_input = n_unreliable > 0) |>
+  pivot_wider(names_from = has_unreliable_input, values_from = n,
+              names_prefix = "unreliable_input_", values_fill = 0)
+```
+
+If they are not the same tracts, explain why: what else, besides an uncertain
+input, decides whether a tract's priority status is stable?
+
+# Save the diagnostics
+
+Add the uncertainty diagnostics to your processed data; do not overwrite Rating
+v0.1. One row per tract, with the MOE, CV and flag of each kept indicator and
+the stability results:
+
+```r
+flags_wide <- flags |>
+  select(GEOID, indicator, moe, cv, unreliable) |>
+  pivot_wider(names_from = indicator, values_from = c(moe, cv, unreliable),
+              names_glue = "{indicator}_{.value}")
+
+uncertainty_v01 <- stab |>
+  select(GEOID, rank, priority, share_priority, rank_median, rank_lo, rank_hi,
+         stability, n_unreliable, unreliable_inputs) |>
+  left_join(flags_wide, by = "GEOID")
+
+write_csv(uncertainty_v01, "data_processed/uncertainty_v01.csv")
+```
+
+And the **list of unstable cases**, the tracts whose priority status the data
+cannot settle, highest v0.1 priority first:
+
+```r
+unstable <- stab |>
+  filter(str_starts(stability, "Uncertain")) |>
+  arrange(rank) |>
+  select(GEOID, tract_name, county_geoid, total_population, rank, stability,
+         share_priority, rank_lo, rank_hi, n_unreliable, unreliable_inputs)
+
+write_csv(unstable, "tables/unstable_tracts.csv")
+```
+
+# Start the brief
+
+Open `report/uncertainty_evidence_brief.qmd`. Read the worked examples first;
+then fill in **Part A** (this lab). Part B is for Lab 3B. Write for a reader who
+will use your rating to make a decision: they need to know how much it can be
+trusted, where, and for which tracts.
+
+# Reproducibility check
+
+Restart R and run your scripts in order from the top. Your uncertainty script
+must rebuild `data_processed/uncertainty_v01.csv`, `tables/unstable_tracts.csv`
+and the figures from `data_raw/` and `data_processed/rating_v01.csv`, with no
+manual steps. Because the simulation uses a fixed `seed`, a rerun gives the same
+numbers. Add a `CHANGELOG.md` line for Lab 3A.
+
+# Where you should be at the end of Lab 3A
+
+**Nothing is turned in after Lab 3A.** Module 3 has one assignment, the
+**Uncertainty & Evidence Brief**, turned in at the end of Lab 3B. Before Lab 3B
+you should have:
+
+- `05_uncertainty.R` (or your equivalent), running cleanly from a fresh session;
+- `data_processed/uncertainty_v01.csv` and `tables/unstable_tracts.csv`;
+- the estimate and CV maps, `figures/cv_by_population.png`,
+  `figures/stability_map_v01.png` and `figures/rank_intervals_v01.png`;
+- **Part A** of `report/uncertainty_evidence_brief.qmd` drafted, including your
+  team's CV rule and its justification, and rendering without errors.
+
+In Lab 3B you bring in one piece of **external evidence** — a measure that was
+not used to build the rating — and ask whether the rating lines up with it, and
+how sure you can be that it does.

@@ -21,6 +21,7 @@ source("config.R")
 for (f in list.files("R", full.names = TRUE, pattern = "\\.R$")) source(f)
 source("data/analytic.R")
 source("data/hrsa.R")
+source("data/analytic_moe.R")
 
 required_pkgs <- c("sf", "dplyr", "readr", "jsonlite")
 missing_pkgs <- required_pkgs[!vapply(required_pkgs, requireNamespace, logical(1), quietly = TRUE)]
@@ -107,7 +108,7 @@ if (length(unknown_flags) > 0) {
        "\nUsage: Rscript build.R [lab1a lab1b ...] [--overwrite]", call. = FALSE)
 }
 
-implemented_labs  <- c("lab1a", "lab1b", "lab2a", "lab2b")
+implemented_labs  <- c("lab1a", "lab1b", "lab2a", "lab2b", "lab3a")
 labs_needing_data <- c("lab1a")   # labs that draw on the canonical pinned data (ACS + tracts)
 labs <- if (length(lab_args) > 0) lab_args else implemented_labs
 
@@ -141,6 +142,25 @@ if ("lab2a" %in% labs) {
     message("Reusing HRSA points: ", hrsa_path); hrsa_path
   } else {
     hrsa_build(config)
+  }
+}
+
+# Lab 3A ships the estimate + MOE dataset and the county metro lookup.
+moe_data <- NULL
+metro_data <- NULL
+if ("lab3a" %in% labs) {
+  moe_path <- file.path(config$processed_dir, sprintf("%s_tract_moe.csv", config$state_slug))
+  moe_data <- if (file.exists(moe_path)) {
+    message("Reusing MOE dataset: ", moe_path); moe_path
+  } else {
+    analytic_moe_build(config)
+  }
+
+  metro_path <- file.path(config$processed_dir, sprintf("%s_county_metro.csv", config$state_slug))
+  metro_data <- if (file.exists(metro_path)) {
+    message("Reusing county metro lookup: ", metro_path); metro_path
+  } else {
+    county_metro_build(config)
   }
 }
 

@@ -37,3 +37,21 @@ follows these where the documents disagree.
   uncertainty maps and rating stability (light simulation); Lab 3B = one
   external outcome (CDC PLACES) with effect size, interval, t-test, power and
   multiple comparisons. The semester map's 3A/3B wording differs.
+- **Lab 3A uncertainty methods:**
+  - Students compute the MOEs of the two derived rates (poverty, no-vehicle)
+    with a *provided* function, `moe_proportion()`. It implements the Census
+    proportion formula with the documented fallbacks: the ratio formula when
+    the value under the root is negative, and MOE(num)/den when p = 1. Sources:
+    Census Bureau, *Instructions for Applying Statistical Testing to ACS
+    5-Year Data* (2018), and *ACS Accuracy of the Data: Worked Examples* (2019).
+  - The rating-stability simulation is a provided, commented function,
+    `simulate_rating()`. It uses Normal(estimate, SE) draws clamped to 0–1.
+  - **Teams choose and justify their own CV cutoff.** No cutoff is presented as
+    a Census standard.
+  - The 90% / 10% "consistently in / out" stability lines are a course
+    convention, stated as such.
+- **One Module 3 brief** (`report/uncertainty_evidence_brief.qmd`) ships in
+  Lab 3A, is finished in Lab 3B, and is turned in after 3B. Report templates
+  teach by example: each contains worked sections written to the expected
+  standard, with numbers computed from the team's own files, alongside the
+  TODO sections.
