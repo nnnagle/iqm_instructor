@@ -101,6 +101,10 @@ follows these where the documents disagree.
   transformation is log10 of density (motivated by its skew). Moran's I uses a
   provided function, `moran_residuals()` (spdep, queen contiguity,
   row-standardized weights), which joins residuals to tracts by GEOID. The
-  model card is `metadata/model_card.md`. Module 4 is turned in after 4B.
+  model card (`metadata/model_card.md`) follows the nine sections of Mitchell
+  et al. (2019), "Model Cards for Model Reporting", adapted for a tract
+  regression; its Factors are kinds of places, and Lab 4B computes unitary
+  (by metro status, by priority) and intersectional (metro status x priority)
+  residual summaries for it. Module 4 is turned in after 4B.
 - **The protocol-only AI stage goes in Lab 5A**, not 4B (4B was already full);
   check against 5A's workload when it is drafted.

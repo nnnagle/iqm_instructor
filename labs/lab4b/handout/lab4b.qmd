@@ -60,7 +60,7 @@ Same drag-in workflow as before. This week's `project_files.zip` contains:
 - `R/spatial_tools.R` — one commented function, `moran_residuals()`, that
   measures how much a model's residuals cluster on the map. Read it with your
   team before you use it.
-- `metadata/model_card.md` — a template for your **model card**, a one-page
+- `metadata/model_card.md` — a template for your **model card**, a short
   plain-language description of Model 2 (explained near the end of this lab).
 
 `moran_residuals()` uses the **spdep** package. Install it once (in the Console,
@@ -110,7 +110,7 @@ dat <- places |>
   filter(measureid == outcome) |>
   select(GEOID, value) |>
   inner_join(select(rating_v01, GEOID, tract_name, county_geoid,
-                    total_population, score),
+                    total_population, score, priority),
              by = "GEOID") |>
   filter(!is.na(score)) |>
   left_join(select(d, GEOID, age65_pct), by = "GEOID") |>
@@ -398,15 +398,50 @@ write_csv(model_comparison, "tables/model_comparison.csv")
 # Write the model card
 
 Open `metadata/model_card.md`. A **model card** is a short, standard description
-of a model for people who will use its results without reading its code: what it
-is for, what goes in, how well it works, and how it should and should not be
-used. The idea was proposed for machine-learning models by Mitchell and
-colleagues ("Model Cards for Model Reporting", 2019); ours is a simplified
-version for a regression.
+of a model for people who will use its results without reading its code. Model
+cards were proposed by Mitchell and colleagues ("Model Cards for Model
+Reporting", 2019) for machine-learning models. The template follows their nine
+sections: Model Details, Intended Use, Factors, Metrics, Evaluation Data,
+Training Data, Quantitative Analyses, Ethical Considerations, and Caveats and
+Recommendations. Notes in the template say how each applies to a regression on
+census tracts.
 
-Fill in every blank, for **Model 2**. Its numbers must match your saved tables.
-The "Inappropriate uses" section matters most: think about how someone who
-trusts the numbers could misuse them.
+Two of their ideas are new here:
+
+- **Factors.** A model can work well for some groups and badly for others. For
+  a tract model, the "groups" are kinds of places: urban or rural, one city or
+  another. Your residual maps already showed that this model does.
+- **Disaggregated results.** Mitchell and colleagues ask for performance
+  reported *for each factor* ("unitary results") and *for combinations of
+  factors* ("intersectional results"), not only overall. Compute them for
+  Model 2: the mean residual (is the model too high or too low there?) and the
+  root mean squared error, RMSE (how far off it typically is there).
+
+```r
+# Unitary results: one factor at a time
+res2 |>
+  group_by(metro_status) |>
+  summarise(n = n(), mean_residual = mean(.resid), rmse = sqrt(mean(.resid^2)))
+
+res2 |>
+  group_by(priority) |>
+  summarise(n = n(), mean_residual = mean(.resid), rmse = sqrt(mean(.resid^2)))
+
+# Intersectional results: two factors together
+res2 |>
+  group_by(metro_status, priority) |>
+  summarise(n = n(), mean_residual = mean(.resid), rmse = sqrt(mean(.resid^2)),
+            .groups = "drop")
+```
+
+If you report other factors in section 3 of the card (a county, say), compute
+the same summaries for them. Watch the `n` column: a result for a handful of
+tracts is not reliable.
+
+Fill in every blank, for **Model 2**. Its numbers must match your saved tables
+and these summaries. Intended Use (especially the out-of-scope uses) and
+Ethical Considerations matter most: think about how someone who trusts the
+numbers could misuse them.
 
 # Finish the report
 

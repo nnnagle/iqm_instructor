@@ -89,7 +89,7 @@ dat <- places |>
   filter(measureid == outcome) |>
   select(GEOID, value) |>
   inner_join(select(rating_v01, GEOID, tract_name, county_geoid,
-                    total_population, score),
+                    total_population, score, priority),
              by = "GEOID") |>
   filter(!is.na(score)) |>
   left_join(select(d, GEOID, age65_pct), by = "GEOID") |>
@@ -349,22 +349,66 @@ What a TA should expect (example rating):
 
 ## Model card: what good looks like
 
-- **Purpose** states the question and the decision it informs, and the intended
-  users are specific (a county health department, a funder), not "everyone".
-- **Inputs** table: every variable with units, source and years; the log
-  transformation recorded.
-- **Performance**: $R^2$ and sigma for both models, Moran's I for both, and
-  named places where Model 2 fits worst. Numbers match the saved tables.
-- **Assumptions table**: each assumption answered from the team's own plots and
-  Moran's I, with a consequence. Independence must be marked as not holding,
-  with the Moran's I as evidence.
-- **Inappropriate uses**: at least two beyond the example. Good ones: predicting
-  one tract's prevalence; treating coefficients as effects of changing a tract;
-  using the model to judge whether a program worked (CDC cautions against using
-  PLACES for program evaluation, as in Lab 3B); ranking tracts within Memphis (or
-  wherever the model fails most) as if the model fit there.
-- **Ethical considerations**: names who the model describes worst and who could
-  be harmed if resources followed it, without stereotyping.
+The template follows the nine sections of Mitchell et al. (2019), "Model Cards
+for Model Reporting" (FAT* '19). The disaggregated results for section 7, for
+the example:
+
+```{r disaggregated}
+res2 |>
+  group_by(metro_status) |>
+  summarise(n = n(), mean_residual = mean(.resid), rmse = sqrt(mean(.resid^2)))
+
+res2 |>
+  group_by(priority) |>
+  summarise(n = n(), mean_residual = mean(.resid), rmse = sqrt(mean(.resid^2)))
+
+res2 |>
+  group_by(metro_status, priority) |>
+  summarise(n = n(), mean_residual = mean(.resid), rmse = sqrt(mean(.resid^2)),
+            .groups = "drop")
+```
+
+What the example shows: the model is least accurate for **priority** tracts
+(RMSE about 4.4 points, against 2.4 for other tracts), and the intersectional
+table shows where. In metropolitan counties, priority tracts sit about 1.7
+points above the line (RMSE about 5.0, driven by Memphis), while in
+micropolitan and non-CBSA counties priority tracts sit below it (about −1.5 and
+−0.9). An overall or unitary summary hides that the error runs in opposite
+directions for the same group of tracts in different kinds of places. Credit
+teams that find this kind of reversal and say what it means for a user who
+directs resources to priority tracts. Cells have 46 to 1,048 tracts.
+
+Section by section:
+
+1. **Model Details:** complete; the fitting method and every feature named, with
+   units and the log transformation.
+2. **Intended Use:** specific users (a county health department, a funder), not
+   "everyone"; at least two out-of-scope uses beyond the example. Good ones:
+   predicting one tract's prevalence; using the model to judge whether a
+   program worked (CDC cautions against using PLACES for program evaluation,
+   as in Lab 3B); trusting the model's description of places where it fails
+   most (Memphis in the example).
+3. **Factors:** relevant factors drawn from the team's own residual maps (kinds
+   of places: metro status, density, particular cities); evaluation factors
+   are the ones reported in section 7, with a reason for any left out.
+4. **Metrics:** the measures and why; "no decision threshold", with the rating's
+   top-20% line distinguished from the model; intervals from `lm()` that assume
+   independence, which Moran's I shows does not hold, so they are too narrow.
+5. **Evaluation Data:** every source with years; tracts excluded; the joins and
+   the transformation.
+6. **Training Data:** the same tracts as the evaluation data, and the
+   consequence: the performance measures describe the fit to these tracts, not
+   how well the model would do on new data. (Module 5 takes this up.)
+7. **Quantitative Analyses:** overall results for both models, unitary results
+   by each evaluation factor, and at least one intersectional table, with the
+   `n` column read. Credit teams that flag cells with few tracts.
+8. **Ethical Considerations:** all five prompts answered for this model; names
+   who the model describes worst and who could be harmed if resources followed
+   it, without stereotyping.
+9. **Caveats and Recommendations:** each assumption with evidence; the further
+   testing the results suggest; recommendations a user could act on.
+
+Numbers must match the saved tables and the summaries above.
 
 ## Report: what Part B should contain
 
@@ -419,6 +463,8 @@ team's output, not as an answer key: teams with other choices get other numbers.
 | DIABETES: age65_pct alone / in Model 2 | 0.150 / 0.145 |
 | DIABETES: log_density alone / in Model 2 | −1.02 / −0.31 |
 | Correlations: score–age / score–log density / age–log density | −0.02 / −0.04 / −0.41 |
+| DIABETES Model 2 RMSE, priority / other | 4.35 / 2.36 |
+| DIABETES Model 2 mean residual (RMSE), priority tracts: metro / micro / outside | +1.68 (4.95) / −1.47 (2.71) / −0.93 (2.09) |
 | Stroke (the handout's model paragraph): score per 10, Model 2 (95% CI) | 0.45 (0.43 to 0.47) |
 | Stroke: age65_pct per 10 points (95% CI) | 0.53 (0.46 to 0.60) |
 
