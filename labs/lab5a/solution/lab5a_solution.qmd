@@ -1,0 +1,424 @@
+---
+title: "GEOG 415 — Lab 5A SOLUTION / TA answer key"
+subtitle: "Prediction, held-out evaluation, and geographic error"
+format:
+  html:
+    toc: true
+execute:
+  eval: false     # set TRUE inside a project that has the Lab 1A–3B and 5A files
+  echo: true
+---
+
+<!--
+INSTRUCTOR / TA ONLY — not distributed to students.
+
+Reference run for Lab 5A, following the handout section by section. Run it from
+inside a student-shaped project that has data_raw/tn_tract_analysis.csv,
+tn_places_tract.csv, tn_county_metro.csv, tn_tracts.gpkg, R/score_tracts.R and
+R/prediction_tools.R, with the randomForest package installed. It rebuilds the
+example Rating v0.1 itself, so it does not depend on a team's saved files, and
+it writes nothing to the project.
+
+Teams use their OWN rating, outcome and predictors, so their numbers will
+differ. This key runs the handout's example (DIABETES with age65_pct and
+log_density) in full, gives test cases for the AI exercise, compares the model
+with the rating for every short-list outcome, and shows how much the results
+move with the split. The last section lists the numbers this run produced.
+-->
+
+```{r setup}
+library(tidyverse)
+library(sf)
+library(broom)
+library(randomForest)
+
+source("R/score_tracts.R")
+source("R/prediction_tools.R")
+
+ids <- cols(GEOID = col_character(), county_geoid = col_character())
+
+d      <- read_csv("data_raw/tn_tract_analysis.csv", col_types = ids)
+places <- read_csv("data_raw/tn_places_tract.csv",
+                   col_types = cols(GEOID = col_character()))
+metro  <- read_csv("data_raw/tn_county_metro.csv",
+                   col_types = cols(county_geoid = col_character()))
+tracts <- st_read("data_raw/tn_tracts.gpkg", quiet = TRUE)
+
+all5        <- c("poverty_rate", "novehicle_rate", "uninsured_pct", "age65_pct", "disability_pct")
+kept        <- c("poverty_rate", "novehicle_rate", "uninsured_pct", "disability_pct")
+max_missing <- 0
+
+short_list <- c("GHLTH", "DIABETES", "BPHIGH", "COPD", "CHECKUP")
+```
+
+## Rebuild the example Rating v0.1 (as in Lab 2B)
+
+```{r rating-v01}
+pct <- d |>
+  select(GEOID, all_of(all5)) |>
+  mutate(across(all_of(all5), ~ 100 * percent_rank(.x)))
+
+w_v01 <- setNames(rep(1, length(kept)), kept)
+
+rating_v01 <- pct |>
+  select(GEOID, all_of(kept)) |>
+  rename_with(~ paste0(.x, "_pctl"), all_of(kept)) |>
+  left_join(score_tracts(pct, w_v01, max_missing = max_missing), by = "GEOID") |>
+  left_join(select(d, GEOID, tract_name, county_geoid, total_population), by = "GEOID")
+
+land <- tracts |> st_drop_geometry() |> select(GEOID, land_area_m2)
+
+# The model table for one outcome (as in the handout's setup)
+make_dat <- function(o) {
+  places |>
+    filter(measureid == o) |>
+    select(GEOID, value) |>
+    inner_join(select(rating_v01, GEOID, tract_name, county_geoid,
+                      total_population, score, priority),
+               by = "GEOID") |>
+    filter(!is.na(score)) |>
+    left_join(select(d, GEOID, age65_pct), by = "GEOID") |>
+    left_join(land, by = "GEOID") |>
+    left_join(select(metro, county_geoid, metro_status), by = "county_geoid") |>
+    mutate(log_density = log10(total_population / (land_area_m2 / 1e6)))
+}
+```
+
+(`make_dat()` is a convenience for this key only, so the same table can be built
+for every outcome. Students write the steps out, as in the handout.)
+
+## Discuss first: what to look for
+
+1. **80% accurate at finding the top 20%.** Not good on its own: calling every
+   tract "not high-burden" is also about 80% accurate. Good answers name that
+   baseline; strong answers say which other numbers they would want (how many
+   of the high-burden tracts were found; how many flagged tracts were wrong).
+2. **False positive vs. false negative for outreach.** No single right answer.
+   Credit answers that say who bears each cost: a false positive spends limited
+   outreach where it was less needed (the cost falls on the program and on the
+   tracts that went without); a false negative leaves a high-need tract
+   unserved (the cost falls on its residents). Strong answers connect this to
+   the choice of threshold later in the lab.
+
+## The example in full (DIABETES)
+
+```{r target-split}
+outcome <- "DIABETES"
+dat <- make_dat(outcome)
+
+cutoff <- quantile(dat$value, 0.8)
+dat <- dat |> mutate(high = value >= cutoff)
+cutoff
+count(dat, high)
+
+set.seed(415)
+train <- slice_sample(dat, prop = 0.7)
+test  <- anti_join(dat, train, by = "GEOID")
+c(train = nrow(train), test = nrow(test))
+c(train = mean(train$high), test = mean(test$high))
+```
+
+```{r logit}
+logit <- glm(high ~ score + age65_pct + log_density, family = binomial, data = train)
+tidy(logit, conf.int = TRUE)
+exp(coef(logit))
+
+test <- test |> mutate(prob = predict(logit, newdata = test, type = "response"))
+```
+
+Reading the coefficients (example): all three are positive. Holding the others
+fixed, a higher score, an older population and a *denser* tract each go with a
+higher probability of being in the top 20% for diabetes. The odds ratio for the
+score is about 1.10 per point. Note for TAs: the sign of log density here is
+the opposite of its sign in the Module 4 linear model for the same outcome
+(about −0.31 per tenfold). The two models answer different questions (the
+average level of diabetes vs. the chance of being in the top 20%), so a sign can
+differ. Credit teams that notice and do not over-read it; the handout says the
+coefficients are not the point here.
+
+```{r performance}
+classification_metrics(test$high, test$prob, 0.5)
+mean(!test$high)   # the "no tract is high-burden" baseline
+
+threshold_20 <- quantile(test$prob, 0.8)
+
+performance <- bind_rows(
+  `Logistic, threshold 0.5` = classification_metrics(test$high, test$prob, 0.5),
+  `Logistic, top 20%`       = classification_metrics(test$high, test$prob, threshold_20),
+  `Rating v0.1 priority`    = classification_metrics(test$high, as.numeric(test$priority), 1),
+  .id = "method"
+)
+performance
+```
+
+Model answers for the three questions (example):
+
+1. **Thresholds.** At 0.5 the model flags 79 test tracts and finds 47 of the 102
+   high-burden ones (sensitivity about 0.46, precision about 0.59). The top-20%
+   rule flags 101 and finds 52 (sensitivity about 0.51), at the cost of 17 more
+   false positives. Either choice is acceptable if it is tied to the costs named
+   in "Discuss first".
+2. **Model vs. rating.** For diabetes the model does **not** beat the rating:
+   flagging the same number of tracts, the rating finds 53 and the model 52. A
+   good answer reports this plainly and does not call the model better because
+   it has more predictors.
+3. **What that means.** Adding age and density, which improved the Module 4
+   description of diabetes, does not improve the prediction of which tracts are
+   in the top 20% on this split; the score already carries most of the
+   predictive information. Strong answers note that a one-tract difference on
+   one split is within the noise: across 20 other splits the model found more
+   high-burden tracts in 11, the same number in 3 and fewer in 6 (see "How much
+   do the results depend on the split?").
+
+```{r errors-by-place}
+test <- test |>
+  mutate(predicted = prob >= threshold_20,
+         result = case_when(predicted & high   ~ "True positive",
+                            predicted & !high  ~ "False positive",
+                            !predicted & high  ~ "False negative",
+                            !predicted & !high ~ "True negative"))
+
+count(test, metro_status, result) |>
+  pivot_wider(names_from = result, values_from = n, values_fill = 0)
+
+# Sensitivity by kind of place (a TA check; not in the handout)
+test |>
+  group_by(metro_status) |>
+  summarise(high_burden = sum(high), found = sum(high & predicted),
+            sensitivity = found / high_burden)
+```
+
+What a good answer sees (example): the model finds about half of the
+high-burden tracts in metropolitan counties (33 of 64) but under half outside
+any CBSA (9 of 22). A program that followed it would miss proportionally more
+high-burden tracts in the most rural counties. Credit teams that compute or
+eyeball this, name places on the map, and say who bears the cost. Cell counts
+outside metro areas are small (dozens of tracts), so strong answers hedge.
+
+## The AI exercise (`my_classification_metrics()`)
+
+There is no single right prompt: students write it. A prompt that meets the
+protocol has all seven parts (CONTEXT, TASK, INPUTS, OUTPUT, RULES, EXAMPLE,
+STYLE), states every rule from the handout's "required behavior", and gives an
+example small enough to check by hand.
+
+Test cases TAs can use to check a team's function, with the reference results:
+
+```{r ai-tests}
+# 1. A small example, workable by hand
+classification_metrics(c(TRUE, FALSE, TRUE, FALSE), c(0.9, 0.6, 0.3, 0.1), 0.5)
+
+# 2. Missing values in observed and in prob (both pairs left out: n = 4)
+classification_metrics(c(TRUE, FALSE, TRUE, FALSE, NA, TRUE),
+                       c(0.9, 0.6, 0.5, 0.1, 0.8, NA), 0.5)
+
+# 3. A probability exactly at the threshold counts as predicted high
+classification_metrics(c(TRUE, FALSE), c(0.5, 0.49), 0.5)
+
+# 4. No tract predicted high: precision is NA, not NaN
+classification_metrics(c(TRUE, FALSE), c(0.1, 0.2), 0.5)
+
+# 5. No tract actually high: sensitivity is NA
+classification_metrics(c(FALSE, FALSE), c(0.7, 0.2), 0.5)
+```
+
+Common mistakes, and the test that catches each:
+
+- **`>` in place of `>=`** — test 3 gives `tp = 0` in place of 1.
+- **`NaN` from 0/0** — tests 4 and 5 print `NaN`. `all.equal()` does not catch
+  it; the handout tells students to compare the printouts by eye.
+- **Counting with `sum(..., na.rm = TRUE)` without dropping incomplete pairs
+  first** — the counts come out right but `n` is 6 in test 2, or `accuracy` uses
+  the wrong denominator.
+- **Sensitivity and precision swapped** — test 1 gives the same value for both
+  (0.5 each), so use test 2: sensitivity should be 1, precision 0.667.
+- **Returning a vector or list** in place of a one-row table: the real-data
+  `all.equal()` check fails.
+
+Grading the log (Entry 3): the specification written before the prompt; the
+full prompt; the team's own tests, including at least the four kinds the
+handout lists; the comparison with the reference on the real test set; what was
+changed after testing. A team whose function failed and who switched to the
+reference, and said so, can earn full credit for honesty and testing.
+
+## Optional: the random forest
+
+```{r forest}
+set.seed(415)
+forest <- randomForest(factor(high) ~ score + age65_pct + log_density,
+                       data = train, ntree = 500)
+
+test <- test |>
+  mutate(prob_forest = predict(forest, newdata = test, type = "prob")[, "TRUE"])
+
+bind_rows(
+  `Logistic, top 20%` = classification_metrics(test$high, test$prob, threshold_20),
+  `Forest, top 20%`   = classification_metrics(test$high, test$prob_forest,
+                                               quantile(test$prob_forest, 0.8)),
+  .id = "method"
+)
+importance(forest)
+```
+
+Example: the forest finds 53 high-burden tracts, against 52 for logistic
+regression: no real difference. It relies most on the score. Good answers:
+with three predictors and a mostly straight-line relationship there is little
+for a flexible method to add, and the forest gives up the readable
+coefficients. Note for TAs: the forest's predicted probabilities can tie at the
+top-20% cutoff, so a team's forest may flag slightly more or fewer than 20% of
+tracts.
+
+## Every short-list outcome: model vs. rating
+
+```{r short-list}
+rows <- list()
+
+for (o in short_list) {
+  dat_o <- make_dat(o)
+  # CHECKUP: the key uses "fewest checkups" as high burden; teams may argue the
+  # other direction (Lab 3B), which gives different numbers.
+  if (o == "CHECKUP") {
+    dat_o <- dat_o |> mutate(high = value <= quantile(value, 0.2))
+  } else {
+    dat_o <- dat_o |> mutate(high = value >= quantile(value, 0.8))
+  }
+
+  set.seed(415)
+  tr <- slice_sample(dat_o, prop = 0.7)
+  te <- anti_join(dat_o, tr, by = "GEOID")
+  m  <- glm(high ~ score + age65_pct + log_density, family = binomial, data = tr)
+  te <- te |> mutate(prob = predict(m, newdata = te, type = "response"))
+
+  rows[[o]] <- bind_rows(
+    `Logistic, 0.5`     = classification_metrics(te$high, te$prob, 0.5),
+    `Logistic, top 20%` = classification_metrics(te$high, te$prob, quantile(te$prob, 0.8)),
+    `Rating priority`   = classification_metrics(te$high, as.numeric(te$priority), 1),
+    .id = "method"
+  ) |> mutate(outcome = o, .before = 1)
+}
+
+bind_rows(rows) |>
+  select(outcome, method, tp, fp, fn, accuracy, sensitivity, precision) |>
+  print(n = Inf)
+```
+
+What a TA should expect (example rating, same split):
+
+- **GHLTH and DIABETES:** the model and the rating perform about the same.
+- **BPHIGH and COPD:** the model finds several more high-burden tracts than the
+  rating (age and density add predictive information).
+- **CHECKUP (fewest checkups):** the rating is a poor predictor (it finds very
+  few of the low-checkup tracts), while the model, mainly through age, does much
+  better. A good CHECKUP answer says the rating's priority list and low
+  checkup rates pick out largely different tracts. This key did not test which
+  predictor does the work in the logistic model; in Module 4, adding age raised
+  the CHECKUP R² from 0.01 to 0.31.
+
+## How much do the results depend on the split?
+
+One split of about 500 test tracts is a small sample. Rerunning the example
+with 20 different seeds shows how much the comparison moves:
+
+```{r seeds}
+seed_rows <- list()
+
+for (s in 1:20) {
+  set.seed(s)
+  tr <- slice_sample(dat, prop = 0.7)
+  te <- anti_join(dat, tr, by = "GEOID")
+  m  <- glm(high ~ score + age65_pct + log_density, family = binomial, data = tr)
+  te <- te |> mutate(prob = predict(m, newdata = te, type = "response"))
+
+  seed_rows[[s]] <- tibble(
+    seed           = s,
+    found_model    = classification_metrics(te$high, te$prob, quantile(te$prob, 0.8))$tp,
+    found_rating   = classification_metrics(te$high, as.numeric(te$priority), 1)$tp,
+    flagged_rating = sum(te$priority)
+  )
+}
+
+seeds <- bind_rows(seed_rows) |> mutate(model_minus_rating = found_model - found_rating)
+summary(seeds$model_minus_rating)
+table(sign(seeds$model_minus_rating))
+seeds |> arrange(desc(model_minus_rating)) |> head(3)
+```
+
+Example: across seeds 1–20 the model found between 4 fewer and 14 more
+high-burden test tracts than the rating (median 1 more); it found more in 11
+splits, the same number in 3 and fewer in 6. Watch the number flagged: the
+top-20% rule always flags about 100 test tracts, but the rating's priority
+tracts fall into the test set by chance (76 to 120 here). The two largest model
+"wins" (14 tracts) come from splits where the rating flagged only 76 and 89 test
+tracts, so part of the gap is simply flagging fewer. A fair comparison looks at
+precision as well, or flags the same number of tracts.
+
+Use this when a team claims one method "beats" the other by a few tracts. It is
+also the evidence for the worked limitation row in the report template, and a
+preview of the idea of cross-validation.
+
+## Explanation or prediction: model answers
+
+1. **What each can tell a reader.** The Module 4 model can say how the outcome
+   differs, on average, with the score holding other predictors fixed, and
+   where that description fails. The prediction model can say how often a
+   yes/no call about a tract it has not seen is right, and what kinds of
+   errors it makes and where. Credit any pair along these lines.
+2. **A useful predictor is not a cause.** A predictor can help predict because
+   it travels with the outcome for any reason, including because both depend on
+   something else. Strong answers give an example from their own data (age
+   predicts many PLACES outcomes; that does not mean changing a tract's age
+   structure would change them).
+3. **Does better prediction change appropriate use?** Better sensitivity or
+   precision can make it more reasonable to use the model to *screen* tracts for
+   attention, but not to explain why they are high-burden, to judge a program,
+   or to make decisions about one tract without checking. Strong answers tie
+   the answer to the errors they found by kind of place.
+
+## Report: what good looks like
+
+- **Prediction question** distinguished from the Module 4 question.
+- **Target**: outcome, direction, cutoff value; split, seed, shares.
+- **Model**: predictors from Module 4; signs in words; short.
+- **Performance**: the table; the two thresholds compared in tracts; the model
+  against the rating, reported honestly even when the model does not win.
+- **Errors**: table by metro status and the map, with named places and who bears
+  each error; a correct caveat about the predicted-probability map (most of its
+  tracts were used to fit the model).
+- **Forest** (if fitted): compared, with the interpretability trade-off.
+- **Explanation or prediction**: the three answers.
+- **Limitations**: at least two rows beyond the worked example.
+- **Use of AI**: points to Entry 3.
+
+## Grading notes
+
+- **Target defined clearly,** with direction and cutoff.
+- **Fixed seed; model fitted on the training set only;** test set used only for
+  evaluation (check that `predict()` uses `newdata = test`).
+- **Accuracy read against the "no tract" baseline.**
+- **Sensitivity and precision interpreted in tracts,** not just decimals.
+- **Model compared with the rating on the same test tracts,** at the same number
+  flagged, and the result reported honestly.
+- **Errors by place,** with named places and who bears the cost.
+- **AI exercise** follows all five protocol steps, with the team's own tests;
+  NA/NaN checked by eye.
+- **No causal reading** of predictors.
+- **Reproducible:** the script rebuilds `logit_v1.rds`, `prediction_v1.csv`,
+  `performance_test.csv` and both maps with the same split every run.
+
+## Reference results (TN, ACS 2020–2024, PLACES 2024 release, example rating)
+
+From the rendered reference run (December 2026). Use it to sanity-check a
+team's output, not as an answer key: teams with other choices get other numbers.
+
+| Quantity | Reference value |
+|----------|-----------------|
+| DIABETES cutoff (top 20%) | 17.3% of adults (339 of 1,675 tracts high-burden) |
+| Split (seed 415) | 1,172 training / 503 test tracts; 20.2% / 20.3% high-burden |
+| Logistic coefficients (score / age65_pct / log_density) | 0.099 / 0.087 / 0.437 (odds ratios 1.10 / 1.09 / 1.55) |
+| Threshold 0.5: tp / fp / fn / tn | 47 / 32 / 55 / 369 (accuracy 0.83, sensitivity 0.46, precision 0.59) |
+| "No tract is high-burden" accuracy | 0.80 |
+| Top 20%: tp / fp / fn | 52 / 49 / 50 (sensitivity 0.51, precision 0.51) |
+| Rating priority: tp / fp / fn | 53 / 48 / 49 (sensitivity 0.52, precision 0.52) |
+| Found by kind of place (top 20%): metro / micro / outside CBSA | 33 of 64 / 10 of 16 / 9 of 22 |
+| Random forest, top 20%: tp / fp | 53 / 49 |
+| Model minus rating, tracts found, across seeds 1–20 | −4 to +14 (median +1); more in 11, same in 3, fewer in 6 |
