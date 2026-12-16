@@ -22,6 +22,7 @@ for (f in list.files("R", full.names = TRUE, pattern = "\\.R$")) source(f)
 source("data/analytic.R")
 source("data/hrsa.R")
 source("data/analytic_moe.R")
+source("data/places.R")
 
 required_pkgs <- c("sf", "dplyr", "readr", "jsonlite")
 missing_pkgs <- required_pkgs[!vapply(required_pkgs, requireNamespace, logical(1), quietly = TRUE)]
@@ -108,7 +109,7 @@ if (length(unknown_flags) > 0) {
        "\nUsage: Rscript build.R [lab1a lab1b ...] [--overwrite]", call. = FALSE)
 }
 
-implemented_labs  <- c("lab1a", "lab1b", "lab2a", "lab2b", "lab3a")
+implemented_labs  <- c("lab1a", "lab1b", "lab2a", "lab2b", "lab3a", "lab3b")
 labs_needing_data <- c("lab1a")   # labs that draw on the canonical pinned data (ACS + tracts)
 labs <- if (length(lab_args) > 0) lab_args else implemented_labs
 
@@ -161,6 +162,17 @@ if ("lab3a" %in% labs) {
     message("Reusing county metro lookup: ", metro_path); metro_path
   } else {
     county_metro_build(config)
+  }
+}
+
+# Lab 3B ships the CDC PLACES tract table.
+places_data <- NULL
+if ("lab3b" %in% labs) {
+  places_path <- file.path(config$processed_dir, sprintf("%s_places_tract.csv", config$state_slug))
+  places_data <- if (file.exists(places_path)) {
+    message("Reusing PLACES tract table: ", places_path); places_path
+  } else {
+    places_build(config)
   }
 }
 

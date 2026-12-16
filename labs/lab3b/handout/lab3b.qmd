@@ -1,0 +1,574 @@
+---
+title: "GEOG 415 — Lab 3B"
+subtitle: "Compare the rating with external evidence"
+format:
+  pdf:
+    toc: true
+    number-sections: true
+    geometry: margin=1in
+  html:
+    toc: true
+    number-sections: true
+execute:
+  eval: false
+  echo: true
+---
+
+# Where this lab fits
+
+Module 3 asks one question: **how sure are we?** Lab 3A answered it for the
+*inputs* and for the rating's *stability*. This lab asks it about what the
+rating *means*.
+
+Rating v0.1 claims to point at Tennessee tracts with high need for primary care.
+Nothing you have done so far checks that claim. Every number in the rating came
+from a few ACS indicators, so the rating cannot be checked against itself. In this lab you bring in **one external outcome** that was not used to
+build the rating, and you ask:
+
+1. Do the tracts the rating calls priority look different on that outcome? **By
+   how much?**
+2. **How sure can we be** of that difference?
+3. **What does the agreement (or disagreement) actually show** about the rating,
+   and what can it not show?
+
+Three rules for the whole lab:
+
+- **Choose before you look.** Your team picks its outcome, and writes down which
+  direction it expects, *before* running any comparison.
+- **Size first, then uncertainty, then significance.** Report the difference in
+  its own units, then its confidence interval, then the p-value, in that order.
+- **Agreement is not proof.** A rating can line up with an outcome for reasons
+  that have nothing to do with need for primary care. Say what the evidence
+  cannot establish.
+
+## Discuss first (before any code)
+
+With your team, write one sentence each:
+
+1. Suppose priority tracts turn out to have a higher rate of some health
+   condition than other tracts. Does that show your rating measures need for
+   primary care? What else could produce the same result?
+2. Which is more useful to a reader: "priority tracts have a significantly
+   higher rate of X (p < 0.001)", or "priority tracts have about 3 percentage
+   points more X (95% CI 2.5 to 3.5)"? Why? (The numbers are made up.)
+
+# Add this week's files to your project
+
+Same drag-in workflow as before. This week's `project_files.zip` contains:
+
+- `data_raw/tn_places_tract.csv` — health estimates for Tennessee census tracts
+  from **CDC PLACES** (described in the next section). Long format: one row per
+  tract and measure.
+- `R/evidence_tools.R` — one short, commented function, `test_all_measures()`.
+  You will use it near the end of the lab, after you have done the same
+  comparison by hand.
+
+Do the work in a new numbered script, the next number in your run order, e.g.
+`06_evidence.R`. It reads your saved Rating v0.1 and the PLACES file, and saves
+its results to `data_processed/`, `figures/` and `tables/`.
+
+# The external data: CDC PLACES
+
+**PLACES** ("Local Data for Better Health") is a CDC project that publishes
+estimates of 40 health measures for census tracts across the United States: the
+percentage of adults with diagnosed diabetes, the percentage who report fair or
+poor health, the percentage who had a routine checkup in the past year, and so
+on. The file you have is the **2024 release**, downloaded from data.cdc.gov.
+
+Read these facts about the data before you use it. Each one matters for what
+you can conclude.
+
+- **The values are model-based estimates, not counts.** The survey behind
+  PLACES, a national telephone survey called the Behavioral Risk Factor
+  Surveillance System (**BRFSS**), is not designed to measure each tract
+  directly. CDC fits a statistical model to the survey and uses it, together
+  with Census population counts and ACS data, to *predict* each tract's
+  prevalence. Among the ACS data the model uses is the tract's **poverty
+  level**.
+- **The years differ from the rating's.** Most measures come from BRFSS 2022;
+  four (including high blood pressure) come from BRFSS 2021. Your rating uses the
+  ACS 2020–2024.
+- **Every value is a "crude prevalence"**: the percentage of the tract's adults,
+  in column `value`. Columns `ci_low` and `ci_high` are the
+  confidence limits CDC publishes with each estimate. The dataset's
+  documentation does not say what confidence level they are, so do not call them
+  "95%" intervals.
+- **CDC's own caution.** The dataset description says: "Because the small area
+  model cannot detect effects due to local interventions, users are cautioned
+  against using these estimates for program or policy evaluations."
+
+The column `overlaps_input` is `TRUE` for ten measures that measure, in a
+different survey, something already inside the rating: lack of health insurance
+(like `uninsured_pct`), lack of reliable transportation (like `novehicle_rate`),
+receiving food stamps (like `poverty_rate`), and the seven disability measures
+(like `disability_pct`). Comparing
+the rating with one of these would only show that two surveys agree about the
+same thing. **Never use an `overlaps_input` measure as your outcome.**
+
+# Set up
+
+```r
+library(tidyverse)
+
+source("R/evidence_tools.R")
+
+ids <- cols(GEOID = col_character(), county_geoid = col_character())
+
+rating_v01 <- read_csv("data_processed/rating_v01.csv", col_types = ids)
+places     <- read_csv("data_raw/tn_places_tract.csv",
+                       col_types = cols(GEOID = col_character()))
+d          <- read_csv("data_raw/tn_tract_analysis.csv", col_types = ids)
+```
+
+Look at the PLACES file:
+
+```r
+glimpse(places)
+
+# The 40 measures, and which ones you may not use
+places |>
+  distinct(measureid, measure, category, brfss_year, overlaps_input) |>
+  arrange(category, measureid) |>
+  print(n = 40)
+```
+
+# Choose your outcome
+
+Your team chooses **one** outcome from this short list:
+
+| `measureid` | Measure (adults) | BRFSS year |
+|-------------|------------------|------------|
+| `GHLTH`     | Fair or poor self-rated health status | 2022 |
+| `DIABETES`  | Diagnosed diabetes | 2022 |
+| `BPHIGH`    | High blood pressure | 2021 |
+| `COPD`      | Chronic obstructive pulmonary disease | 2022 |
+| `CHECKUP`   | Visits to a doctor for a routine checkup within the past year | 2022 |
+
+The first four are health conditions that primary care helps people manage.
+`CHECKUP` is different: it measures *use* of primary care. Think carefully
+about which direction you would expect for it. A rating of need might point to
+places where people get *fewer* checkups (harder access) or *more* (more chronic
+conditions to monitor). Either expectation can be argued; you have to argue one.
+
+You will use this outcome again in Module 4, so choose one your team can explain.
+
+**Before you run anything else**, open `report/uncertainty_evidence_brief.qmd`
+and draft the section "The external measure and why we chose it" (instructions
+at the end of this handout). It must record which outcome you chose, why it is a
+reasonable check on a rating of need for primary care, and **which direction you
+expect** priority tracts to differ, and why.
+
+```r
+outcome <- "DIABETES"   # EXAMPLE ONLY: put YOUR team's measureid here
+```
+
+# Join the outcome to the rating
+
+```r
+ev <- places |>
+  filter(measureid == outcome) |>
+  select(GEOID, value, ci_low, ci_high) |>
+  inner_join(select(rating_v01, GEOID, tract_name, score, quintile, priority),
+             by = "GEOID") |>
+  filter(!is.na(score))   # rated tracts only
+
+nrow(ev)
+count(ev, priority)
+```
+
+Which rated tracts have no PLACES value?
+
+```r
+rating_v01 |>
+  filter(!is.na(score)) |>
+  anti_join(ev, by = "GEOID") |>
+  select(GEOID, tract_name, total_population)
+```
+
+If there are any, check their populations (you may have met them in Lab 3A,
+among the widest rank intervals). Say in your brief which tracts are left out of
+the comparison, and why.
+
+# Look first: the outcome across the rating
+
+Before any test, look at the relationship. First, the outcome against the score:
+
+```r
+ggplot(ev, aes(x = score, y = value)) +
+  geom_point(alpha = 0.3, size = 0.8) +
+  labs(x = "Rating v0.1 score",
+       y = paste0(outcome, " (% of adults, PLACES 2024)")) +
+  theme_minimal()
+
+ggsave("figures/outcome_vs_score.png", width = 7, height = 5, dpi = 300)
+```
+
+Then the outcome in each rating quintile (5 = highest priority):
+
+```r
+ggplot(ev, aes(x = factor(quintile), y = value)) +
+  geom_boxplot() +
+  labs(x = "Rating v0.1 quintile (5 = highest priority)",
+       y = paste0(outcome, " (% of adults, PLACES 2024)")) +
+  theme_minimal()
+
+ggsave("figures/outcome_by_quintile.png", width = 7, height = 5, dpi = 300)
+
+ev |>
+  group_by(quintile) |>
+  summarise(n = n(), median = median(value), mean = mean(value))
+```
+
+Does the outcome rise steadily from quintile 1 to quintile 5, rise only at the
+top, or show no pattern? Is it in the direction your team expected? How much do
+the boxes overlap? A clear difference in the *averages* can hide many tracts in
+quintile 5 that look like tracts in quintile 2.
+
+## Would poverty alone do as well?
+
+You met the Spearman rank correlation in Lab 2B. Compare how strongly the
+outcome lines up with your **rating score** and with the **poverty rate alone**:
+
+```r
+ev2 <- ev |> left_join(select(d, GEOID, poverty_rate), by = "GEOID")
+
+cor(ev2$score, ev2$value, method = "spearman")
+cor(ev2$poverty_rate, ev2$value, method = "spearman", use = "complete.obs")
+```
+
+Remember that CDC's model uses tract poverty to predict the PLACES values. If
+poverty alone lines up with the outcome almost as well as the rating does, part
+of the agreement was built in before you started. What does that do to the
+claim that the outcome "confirms" the rating?
+
+# How big is the difference? Priority vs. other tracts
+
+Now compare the two groups the rating creates: the top-20% priority tracts and
+all other rated tracts.
+
+```r
+ev |>
+  group_by(priority) |>
+  summarise(n = n(), mean = mean(value), sd = sd(value))
+
+pri   <- ev |> filter(priority)  |> pull(value)
+other <- ev |> filter(!priority) |> pull(value)
+
+difference <- mean(pri) - mean(other)
+difference                       # percentage points
+100 * difference / mean(other)   # as a percent of the other tracts' mean
+```
+
+That difference is the **effect size**: the answer to "by how much?", in the
+outcome's own units (percentage points of adults). It is the first thing you
+report. Is it large or small? Compare it with the spread within each group (the
+`sd` column) and with the range of the quintile medians.
+
+## How sure are we? The standard error of a difference
+
+In Lab 3A the standard error described how much an ACS estimate would vary from
+sample to sample. The same idea applies to a difference between two group means.
+If the two groups are independent, the standard error of the difference is
+
+$$
+\text{SE}(\bar{x}_1 - \bar{x}_2) = \sqrt{\frac{s_1^2}{n_1} + \frac{s_2^2}{n_2}}
+$$
+
+where $s$ is each group's standard deviation and $n$ its number of tracts.
+Compute it, and an approximate 95% confidence interval, the difference ± 1.96 SE:
+
+```r
+se <- sqrt(var(pri) / length(pri) + var(other) / length(other))
+se
+c(difference - 1.96 * se, difference + 1.96 * se)
+```
+
+## The t-test
+
+R's `t.test()` does the same calculation (with a t distribution in place of
+1.96, which makes almost no difference with this many tracts) and adds a
+p-value. With two vectors it runs **Welch's two-sample t-test**, which does not
+assume the two groups have the same spread. Its difference is the first group
+minus the second, so put `pri` first:
+
+```r
+tt <- t.test(pri, other)
+tt
+
+tt$conf.int   # 95% confidence interval for the difference
+tt$p.value
+```
+
+Check that the interval matches the one you computed by hand.
+
+The **p-value** answers a narrow question: *if* the two groups had the same mean
+outcome, how often would chance alone produce a difference at least as large as
+this one? A small p-value says the difference is hard to explain as chance. It
+does not say the difference is large, important, or caused by anything the
+rating measures.
+
+Report the three numbers in this order: the difference, its interval, then the
+p-value. For example (with made-up numbers): "Priority tracts average 3.2
+percentage points more X than other tracts (95% CI 2.8 to 3.6; Welch t-test,
+p < 0.001)."
+
+## Can we trust the interval?
+
+The t-test makes assumptions. Discuss each with your team; you will need them
+for your brief.
+
+- **Independence.** The formula treats the 335 priority tracts as 335 separate
+  pieces of information. But neighboring tracts tend to be alike, and PLACES
+  values come from a model that predicts every tract from the same set of
+  inputs. Neither fact makes the tracts independent. When observations are
+  positively related, the formula's standard error is too small, so the interval
+  is too narrow and the p-value too small. We have not measured by how much.
+- **The values are treated as exact.** Each PLACES value has its own uncertainty
+  (`ci_low` to `ci_high`), which the t-test ignores, just as Rating v0.1 ignored
+  the ACS margins of error until Lab 3A.
+- **What is the "population"?** You have every rated tract in Tennessee, not a
+  sample of them. A p-value is usually explained as a statement about repeated
+  sampling. Discuss: what repeated process could these tracts be a sample of?
+  (There is no single agreed answer. Say what your team thinks.)
+
+# Power: what could this comparison have detected?
+
+**Power** is the chance that a test finds a difference (p < 0.05) when a real
+difference of a given size exists. Turned around, it tells you the smallest
+difference a study could reliably detect. R's `power.t.test()` solves for
+whichever quantity you leave out:
+
+```r
+n_small <- min(length(pri), length(other))   # the smaller group
+sd_big  <- max(sd(pri), sd(other))           # the larger spread
+
+power.t.test(n = n_small, sd = sd_big, sig.level = 0.05, power = 0.8)
+```
+
+The `delta` in the output is the smallest difference this comparison would detect
+80% of the time. `power.t.test()` assumes both groups have the same size and
+spread; using the smaller group and the larger spread makes `delta` too large
+rather than too small, so it errs on the cautious side.
+
+Compare `delta` with your effect size. Then ask what happens if the tracts carry
+less independent information than their number suggests (previous section).
+Suppose, as a what-if and not a measured fact, that they behave like only a
+tenth as many independent tracts:
+
+```r
+power.t.test(n = n_small / 10, sd = sd_big, sig.level = 0.05, power = 0.8)
+```
+
+What do these two results tell you? If your comparison can detect a difference
+of a fraction of a percentage point, then a "significant" result is close to
+guaranteed for almost any outcome related to poverty, and significance alone
+says little about the rating. And if a comparison had come out "not
+significant", what would that have told you, and what would it not?
+
+# Test everything, then adjust: multiple comparisons
+
+What if your team had not chosen an outcome first, and had instead tried every
+measure and reported the one that looked best? `test_all_measures()` runs your
+priority-vs-other comparison for every measure that is *not* marked
+`overlaps_input`. Open `R/evidence_tools.R` and read it with your team: it is the
+same `t.test()` you just ran, inside a loop.
+
+```r
+all_tests <- test_all_measures(places, rating_v01)
+all_tests
+
+# Your outcome's row should match your own t-test
+filter(all_tests, measureid == outcome)
+```
+
+Count the results:
+
+```r
+n_tests <- nrow(all_tests)
+n_tests
+sum(all_tests$p_value < 0.05)
+```
+
+At the 0.05 level, each test has a 5% chance of a false positive when there is
+truly no difference. Across `n_tests` tests, the expected number of false
+positives, if none of the measures truly differed, is `n_tests * 0.05`, and the
+chance of at least one can be much higher than 5% (if the tests were
+independent, about 79% for 30 tests). That is the **multiple-comparisons
+problem**: test enough outcomes and some will look "significant" by chance.
+
+The simplest fix is the **Bonferroni adjustment**: divide the significance level
+by the number of tests. A result counts only if its p-value is below
+0.05 / `n_tests`. This keeps the chance of *any* false positive across the
+whole set at 5% or less.
+
+```r
+bonferroni_level <- 0.05 / n_tests
+bonferroni_level
+
+all_tests <- all_tests |>
+  mutate(sig_05 = p_value < 0.05,
+         sig_bonferroni = p_value < bonferroni_level)
+
+count(all_tests, sig_05, sig_bonferroni)
+
+write_csv(all_tests, "tables/all_measures_tests.csv")
+```
+
+Discuss, and write down your answers:
+
+1. How many measures were significant before the adjustment, and how many after?
+   Which ones lost significance, and how large were their differences?
+2. In the course's example rating, nearly every measure differs significantly,
+   even after the adjustment. If that is true for yours, what does it tell you
+   about using "significant" as evidence that the rating works? (Look back at
+   your power results.)
+3. Read the `difference` column with care. For some measures a *higher* value is
+   better (for example, visits to the dentist or cancer screening). Which
+   measures are lower in priority tracts, and does each direction make sense?
+4. If your team had picked its outcome after seeing this table, choosing the
+   largest difference, why would its p-value mean less than the one you computed?
+
+# Save the evidence
+
+Save the tract-level comparison data and a one-row summary of your test:
+
+```r
+evidence_v01 <- ev |>
+  mutate(outcome = outcome) |>
+  select(GEOID, tract_name, score, quintile, priority, outcome, value, ci_low, ci_high)
+
+write_csv(evidence_v01, "data_processed/evidence_v01.csv")
+
+detectable <- power.t.test(n = n_small, sd = sd_big, sig.level = 0.05,
+                           power = 0.8)$delta
+
+outcome_test <- tibble(
+  outcome       = outcome,
+  n_priority    = length(pri),
+  n_other       = length(other),
+  mean_priority = mean(pri),
+  mean_other    = mean(other),
+  difference    = difference,
+  se            = se,
+  ci_low        = tt$conf.int[1],
+  ci_high       = tt$conf.int[2],
+  p_value       = tt$p.value,
+  detectable_80 = detectable
+)
+
+write_csv(outcome_test, "tables/outcome_test.csv")
+```
+
+# Update the scoring specification
+
+Open `metadata/scoring_specification.md`. Module 3 has taught you two things
+about Rating v0.1 that a user needs to know: how stable its top-20% list is
+(Lab 3A), and what external evidence does and does not say about it (this lab).
+Add at least one caveat to section 10, *Known limitations*, in a sentence a
+non-specialist could act on.
+
+# Finish the brief
+
+Open `report/uncertainty_evidence_brief.qmd`. Part A is from Lab 3A; revise it if
+your thinking has changed. Now write **Part B**, the limitations table, the
+purpose and the reproducibility note.
+
+Add a chunk at the start of Part B that reads what your script saved, so your
+numbers come from your files:
+
+```r
+evidence_v01 <- read_csv("data_processed/evidence_v01.csv",
+                         col_types = cols(GEOID = col_character()))
+outcome_test <- read_csv("tables/outcome_test.csv")
+all_tests    <- read_csv("tables/all_measures_tests.csv")
+```
+
+Write numbers with inline R where you can (as the worked examples in Part A do),
+so the text cannot drift from the data.
+
+## The external measure and why we chose it
+
+One paragraph. Which measure, what it measures and for whom, and its source and
+year. Why it is a reasonable check on a rating of *need for primary care*. Which
+direction you expected priority tracts to differ, and why, written before you
+saw the results (keep your original reasoning even if the result surprised you).
+How it differs from the rating's inputs, and why it is not one of the
+`overlaps_input` measures. Which rated tracts had no value.
+
+## Comparing the rating with the external measure
+
+Your quintile figure (in a chunk), then the result in the required order:
+difference in percentage points, 95% confidence interval, p-value. Say what the
+difference means in plain language. Then report the detectable difference from
+the power calculation, the two Spearman correlations (rating score and poverty
+alone), and the multiple-comparisons count before and after the Bonferroni
+adjustment, with one sentence each on what they add.
+
+## What this evidence supports, and what it cannot establish
+
+One or two paragraphs. What may a reader conclude about Rating v0.1 from this
+comparison? What may they not? Use the facts about PLACES in this handout (model
+based, built partly from ACS poverty, different years, CDC's caution) and your
+discussion of the t-test's assumptions.
+
+Here is a **model paragraph**, written for the course's example rating and an
+outcome that is *not* on your list (stroke). It shows the standard expected.
+Your numbers, your outcome and your conclusions will differ. Do not copy its
+wording.
+
+> *Example (course rating, stroke).* In the course's example rating, the 335
+> priority tracts average 5.8% of adults who have had a stroke, against 3.8% in
+> the 1,340 other rated tracts: a difference of 1.9 percentage points (95% CI
+> 1.7 to 2.1; Welch t-test, p < 0.001), or about half again the other tracts'
+> level. Median stroke prevalence rises in every quintile, from 2.8% in the
+> lowest to 5.4% in the highest. So the example rating points toward places
+> where CDC's model estimates more stroke. That is weaker evidence than it
+> looks, for three reasons. First, the comparison could have detected a
+> difference of about 0.3 points, and almost every PLACES measure differs
+> significantly between the groups, so significance alone shows little. Second,
+> poverty alone lines up with stroke nearly as well as the rating does (Spearman
+> 0.63, against 0.70 for the rating score), and CDC's model uses tract poverty
+> to produce the PLACES estimates, so some of the agreement is built in. Third,
+> neighboring tracts are not independent, so the interval is narrower than it
+> should be, by an amount we did not measure. The comparison supports a modest
+> claim: priority tracts are places with more stroke on average. It does not
+> show that the rating measures need for primary care, that any one priority
+> tract has high need, or that providing primary care there would change stroke
+> rates. CDC itself cautions against using PLACES to evaluate programs.
+
+## Limitations, purpose and reproducibility
+
+- **Limitations table:** add at least two rows from this lab. For each, say how
+  it affects what the rating can be trusted for, and what you did about it.
+- **Purpose of this brief:** write it now that you know what the brief found.
+- **Reproducibility note:** list every script in run order, through your
+  evidence script.
+
+# Reproducibility check
+
+Restart R and run your scripts in order from the top. Your evidence script must
+rebuild `data_processed/evidence_v01.csv`, `tables/outcome_test.csv`,
+`tables/all_measures_tests.csv` and the two figures, with no manual steps. Then
+render the brief. Add a `CHANGELOG.md` line for Lab 3B.
+
+# What to turn in: the Module 3 assignment
+
+Module 3 has **one** assignment, the **Uncertainty & Evidence Brief**, turned in
+now, at the end of Lab 3B. Submit everything from both Module 3 labs together.
+
+- **`report/uncertainty_evidence_brief.qmd`**, rendered — Parts A and B, the
+  limitations table, the purpose and the reproducibility note.
+- **From Lab 3A:** `data_processed/uncertainty_v01.csv`,
+  `tables/unstable_tracts.csv`, and the figures `estimate_map.png`, `cv_map.png`,
+  `cv_by_population.png`, `stability_map_v01.png` and `rank_intervals_v01.png`.
+- **From Lab 3A's AI exercise:** `R/my_moe_proportion.R` and
+  `metadata/ai_use_log.md` with Entries 1 and 2.
+- **From Lab 3B:** `data_processed/evidence_v01.csv`, `tables/outcome_test.csv`,
+  `tables/all_measures_tests.csv`, `figures/outcome_vs_score.png` and
+  `figures/outcome_by_quintile.png`.
+- **`metadata/scoring_specification.md`**, with your Module 3 caveat.
+- All scripts, running in order from a fresh session.
+
+In Module 4 your outcome becomes the response in a regression model: instead of
+comparing two groups, you will describe how the outcome changes along the whole
+range of the rating, and map where the description fails.

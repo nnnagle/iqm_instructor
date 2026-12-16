@@ -69,7 +69,7 @@ Do not commit the key or ship it in a student package.
 ## Build
 
 ```sh
-Rscript build.R          # build all implemented labs (currently lab1a-lab3a)
+Rscript build.R          # build all implemented labs (currently lab1a-lab3b)
 Rscript build.R lab1a    # build one lab
 ```
 
@@ -121,5 +121,6 @@ each student needs a free Census API key in `~/.Renviron` (see
 build it here and ship it in `data_raw/`, so no student is blocked by an earlier
 lab: Lab 2A ships the analysis-ready tract table (`data/analytic.R`) and the HRSA
 points (`data/hrsa.R`); Lab 3A ships the same estimates paired with their margins
-of error and a county metro-status lookup (`data/analytic_moe.R`). Lab 1B and
-Lab 2B ship no data.
+of error and a county metro-status lookup (`data/analytic_moe.R`); Lab 3B ships
+CDC PLACES tract estimates from data.cdc.gov (`data/places.R`; check for a newer
+release each year and update `PLACES_DATASET`). Lab 1B and Lab 2B ship no data.

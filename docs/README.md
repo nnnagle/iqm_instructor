@@ -75,3 +75,15 @@ follows these where the documents disagree.
   teach by example: each contains worked sections written to the expected
   standard, with numbers computed from the team's own files, alongside the
   TODO sections.
+- **Lab 3B external evidence:** CDC PLACES, 2024 release (data.cdc.gov dataset
+  `ai6z-tcin`; BRFSS 2022, or 2021 for four measures). Teams choose one outcome
+  from a short list (GHLTH, DIABETES, BPHIGH, COPD, CHECKUP) and record the
+  expected direction before testing. Measures that re-measure a rating input
+  (ACCESS2, LACKTRPT, FOODSTAMP and the Disability category) are flagged
+  `overlaps_input` and never tested. Students run one Welch t-test by hand
+  (difference first, then CI, then p), a power calculation, then
+  `test_all_measures()` over the 30 eligible measures with a Bonferroni
+  adjustment. The handout states that the PLACES model uses ACS poverty (so
+  agreement is partly built in), quotes CDC's caution against program
+  evaluation, and does not state a confidence level for PLACES's limits (the
+  metadata gives none). No AI exercise in 3B.
