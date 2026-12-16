@@ -5,8 +5,8 @@
 #
 # Usage:
 #   Rscript build.R                 # build all implemented labs
-#   Rscript build.R lab01           # build a single lab
-#   Rscript build.R lab01 --overwrite   # replace an existing student package
+#   Rscript build.R lab1a           # build a single lab
+#   Rscript build.R lab1a --overwrite   # replace an existing student package
 #
 # What it does:
 #   1. Loads config.R and every helper in R/.
@@ -104,15 +104,15 @@ if ("--overwrite" %in% flags) config$overwrite <- TRUE
 unknown_flags <- setdiff(flags, "--overwrite")
 if (length(unknown_flags) > 0) {
   stop("Unknown flag(s): ", paste(unknown_flags, collapse = " "),
-       "\nUsage: Rscript build.R [lab01 lab02 ...] [--overwrite]", call. = FALSE)
+       "\nUsage: Rscript build.R [lab1a lab1b ...] [--overwrite]", call. = FALSE)
 }
 
-implemented_labs  <- c("lab01", "lab02", "lab03", "lab04")
-labs_needing_data <- c("lab01")   # labs that draw on the canonical pinned data (ACS + tracts)
+implemented_labs  <- c("lab1a", "lab1b", "lab2a", "lab2b")
+labs_needing_data <- c("lab1a")   # labs that draw on the canonical pinned data (ACS + tracts)
 labs <- if (length(lab_args) > 0) lab_args else implemented_labs
 
 # Build the canonical data only if a requested lab actually needs it, so
-# `Rscript build.R lab02` does not trigger an ACS/TIGER download or require a
+# `Rscript build.R lab1b` does not trigger an ACS/TIGER download or require a
 # Census API key.
 canonical <- NULL
 if (any(labs %in% labs_needing_data)) {
@@ -122,11 +122,11 @@ if (any(labs %in% labs_needing_data)) {
   message("No canonical (ACS/tracts) data needed for the requested labs.")
 }
 
-# Lab 3 ships an analysis-ready tract dataset and cleaned HRSA points (each
+# Lab 2A ships an analysis-ready tract dataset and cleaned HRSA points (each
 # built once, reused if already present).
 analytic <- NULL
 hrsa <- NULL
-if ("lab03" %in% labs) {
+if ("lab2a" %in% labs) {
   analytic_path <- file.path(config$processed_dir,
                              sprintf("%s_tract_analysis.csv", config$state_slug))
   analytic <- if (file.exists(analytic_path)) {

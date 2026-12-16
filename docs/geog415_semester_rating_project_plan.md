@@ -81,14 +81,14 @@ Each module has two lab sessions. The first lab usually introduces a new analyti
 Module 1 — Data and Measurement
 Core question: Where did these numbers come from?
 Technical takehome: A variable is a measurement of something, not the thing itself.
-Lab 1. Define the problem and build the source inventory
+Lab 1A. Define the problem and build the source inventory
 Introduce the planning question and define the target geography and unit of analysis.
 Students write a one-paragraph operational definition of “priority for additional primary-care access.”
 Identify candidate need variables, service-location data, an external outcome, and tract boundaries.
 Download or access the raw public data. Keep raw files unchanged.
 Begin a provenance log: source agency, dataset name, vintage, access date, URL/API endpoint, geographic coverage, and intended role.
 Deliverable: Project Charter + Data Source Inventory. This becomes the opening problem statement and data/provenance section of the final report.
-Lab 2. Build the first analytic dataset and metadata
+Lab 1B. Build the first analytic dataset and metadata
 Import data into R and standardize tract identifiers.
 Inspect variable definitions, units, missing-value codes, denominators, and margins of error where available.
 Join the candidate indicators to tract geography and check failed joins.
@@ -98,14 +98,14 @@ Deliverable: Analytic Dataset v1 + Data Dictionary + Provenance Log v1 + Raw-Var
 Module 2 — Association and Comparison
 Core question: What varies with what?
 Technical takehome: A relationship can be real without having the explanation you think it has.
-Lab 3. Explore distributions, relationships, and candidate indicators
+Lab 2A. Explore distributions, relationships, and candidate indicators
 Describe each candidate variable using plots and simple summaries.
 Examine bivariate relationships with scatterplots/correlations and relevant group comparisons.
 Identify skew, outliers, redundant indicators, and surprising geographic patterns.
 Ask whether apparent relationships reflect measurement, confounding, or aggregation.
 Narrow the indicator list to a defensible small set.
 Deliverable: Exploratory Analysis Brief with 4–6 figures and a short Indicator Selection Memo. Most figures can later enter the final report or appendix.
-Lab 4. Construct Rating v0.1
+Lab 2B. Construct Rating v0.1
 Choose a transparent direction for each variable: what makes priority go up or down?
 Convert indicators to a common scale, preferably percentiles or simple z-scores.
 Construct an equal-weight baseline rating.
@@ -116,14 +116,14 @@ Deliverable: Rating v0.1 + Scoring Specification + Priority Map v0.1 + Weight-Se
 Module 3 — Uncertainty and Evidence
 Core question: How sure are we?
 Technical takehome: An estimate is incomplete without some account of uncertainty.
-Lab 5. Audit uncertainty in the inputs and rating
+Lab 3A. Audit uncertainty in the inputs and rating
 Examine uncertainty in ACS inputs using reported margins of error or confidence bounds.
 Identify indicators and tracts with especially unstable estimates.
 Recalculate the rating under simple plausible low/high scenarios or a light simulation.
 Measure how many tracts move meaningfully in rank or category.
 Discuss what a threshold such as “top 20% priority” hides about uncertainty.
 Deliverable: Rating Stability Audit + Uncertainty Figure + List of Unstable Cases. These become an uncertainty subsection and limitations table.
-Lab 6. Test an external comparison
+Lab 3B. Test an external comparison
 Introduce one external outcome not used to build the rating.
 Compare the outcome across high- and low-priority groups or across rating quantiles.
 Estimate a difference, standard error, confidence interval, and p-value where appropriate.
@@ -133,14 +133,14 @@ Deliverable: Evidence Memo with effect size, interval, significance test, and in
 Module 4 — Statistical Models
 Core question: How do we describe relationships?
 Technical takehome: Every model leaves things out; the question is whether it leaves out something that matters.
-Lab 7. Fit and diagnose a simple linear model
+Lab 4A. Fit and diagnose a simple linear model
 Use the external outcome as the response and one key rating component or the rating itself as the explanatory variable.
 Interpret intercept, slope, fitted values, and residuals in substantive language.
 Inspect residual and fitted-value diagnostics.
 Identify influential or poorly fit tracts and locate them on the map.
 Ask what a large positive or negative residual means geographically.
 Deliverable: Model 1 Results + Diagnostic Figure Set + Residual Map. The residual map is deliberately saved for Module 6.
-Lab 8. Build a modest multiple regression
+Lab 4B. Build a modest multiple regression
 Add only a few substantively justified predictors.
 Interpret coefficients conditionally rather than as isolated bivariate relationships.
 Introduce one transformation or interaction only if the data make the need obvious.
@@ -150,14 +150,14 @@ Deliverable: Model 2 + Model Card + Comparison Table. This becomes the statistic
 Module 5 — Explanation and Prediction
 Core question: What question is this model answering?
 Technical takehome: Predicting what happens is not the same as knowing why it happens.
-Lab 9. Turn the problem into prediction
+Lab 5A. Turn the problem into prediction
 Define a simple binary outcome, such as whether a tract falls in the highest quartile of the external health burden measure.
 Split the data into training and test sets.
 Fit a logistic regression using the same small set of predictors.
 Generate predicted probabilities for the test data.
 Evaluate predictions with a small number of understandable metrics and map predicted risk.
 Deliverable: Predictive Model v1 + Test-Set Performance Table + Predicted-Probability Map.
-Lab 10. Compare transparent prediction with one blacker box
+Lab 5B. Compare transparent prediction with one blacker box
 Fit one random forest, preferably from a provided template rather than an algorithm-coding exercise.
 Compare test-set performance with logistic regression.
 Compare which places each model labels as high priority/high risk.
@@ -167,14 +167,14 @@ Deliverable: Model Comparison Memo + Recommendation: logistic regression, random
 Module 6 — Geography Breaks the Rules
 Core question: What changes when observations exist in space and time?
 Technical takehome: Where and at what scale you measure something can change the answer.
-Lab 11. Audit spatial dependence and scale
-Return to the residual map from Lab 7/8 and ask whether errors cluster geographically.
+Lab 6A. Audit spatial dependence and scale
+Return to the residual map from Labs 4A/4B and ask whether errors cluster geographically.
 Use a simple spatial-dependence diagnostic if taught, or a structured map-based analysis if not.
 Aggregate or rebuild a small part of the analysis at a second scale, such as county level.
 Compare correlations, coefficients, and priority rankings across scales.
 Identify examples where an individual tract story disappears or reverses after aggregation.
 Deliverable: Spatial and Scale Audit + Two-Scale Comparison Figure. This becomes the geographic limitations section.
-Lab 12. External benchmark, final rating, and reproducibility handoff
+Lab 6B. External benchmark, final rating, and reproducibility handoff
 Reveal an established public place-based index and compare it with the students’ rating.
 Identify places of strong agreement and disagreement, then explain why disagreement occurs.
 Finalize the rating specification only after reviewing uncertainty, modeling, prediction, and scale results.
@@ -189,31 +189,31 @@ Final component
 Built mainly in
 What students submit
 Problem statement and intended use
-Lab 1
+Lab 1A
 What the rating is for, what decision it might inform, and what it is not for.
 Data and metadata
-Labs 1–2, updated throughout
+Labs 1A–1B, updated throughout
 Source inventory, data dictionary, provenance, missingness, processing notes.
 Exploratory analysis
-Lab 3
+Lab 2A
 Distributions, relationships, maps, and indicator rationale.
 Rating construction
-Lab 4
+Lab 2B
 Exact scoring specification, weighting rationale, final map and ranking.
 Uncertainty and evidence
-Labs 5–6
+Labs 3A–3B
 Stability analysis, effect sizes, intervals, and cautious interpretation.
 Statistical modeling
-Labs 7–8
+Labs 4A–4B
 Linear/multiple regression, diagnostics, residual geography, model card.
 Prediction comparison
-Labs 9–10
+Labs 5A–5B
 Logistic regression and optional random forest, held-out evaluation, interpretation tradeoffs.
 Geographic audit
-Lab 11
+Lab 6A
 Spatial dependence/scale analysis and MAUP/ecological limitations.
 Benchmark and recommendation
-Lab 12
+Lab 6B
 Comparison with an established index and final recommendation about whether/how the rating should be used.
 Reproducibility package
 All labs
@@ -231,7 +231,7 @@ Executive summary: What did you build, what does it say, and should anyone use i
 9. Final recommendation
 Appendix: metadata, model card, sensitivity results, reproducibility notes
 6. Workflow rules that make the cumulative design work
-Use a fixed project folder from Lab 1 onward: /raw, /processed, /scripts, /figures, /tables, /metadata, /report.
+Use a fixed project folder from Lab 1A onward: /raw, /processed, /scripts, /figures, /tables, /metadata, /report.
 Raw data are never edited manually. All transformations occur in scripts and write new processed files.
 Each lab begins by opening the previous lab’s project and ends by updating the same project.
 Every figure and table used in a lab should be generated by code and saved with stable filenames.
@@ -242,29 +242,29 @@ Permit teams for data management and analysis, but require individual short refl
 A simple deliverable naming scheme
 Lab
 Reusable project files
-Lab 01
+Lab 1A
 project_charter.pdf / source_inventory.csv
-Lab 02
+Lab 1B
 analytic_v1.csv / data_dictionary.csv / provenance.md
-Lab 03
+Lab 2A
 eda_brief.pdf / indicator_decisions.md
-Lab 04
+Lab 2B
 rating_v01.csv / scoring_spec.md / rating_map_v01.png
-Lab 05
+Lab 3A
 uncertainty_audit.pdf
-Lab 06
+Lab 3B
 evidence_memo.pdf
-Lab 07
+Lab 4A
 model1.rds / diagnostics.pdf / residual_map.png
-Lab 08
+Lab 4B
 model2.rds / model_card.md / model_comparison.csv
-Lab 09
+Lab 5A
 prediction_v1.csv / performance_logit.csv
-Lab 10
+Lab 5B
 model_comparison_memo.pdf
-Lab 11
+Lab 6A
 spatial_scale_audit.pdf
-Lab 12
+Lab 6B
 final_rating.csv / benchmark_comparison.pdf / README.md
 7. Deliberate constraints: what not to let this become
 Do not let students choose twenty indicators. A small rating is easier to understand, defend, and audit.

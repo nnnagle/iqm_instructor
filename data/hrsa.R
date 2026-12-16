@@ -1,9 +1,9 @@
 # ==============================================================================
-# HRSA health-center points builder (for Lab 3).
+# HRSA health-center points builder (for Lab 2A).
 #
 # Downloads the HRSA Health Center Service Delivery and Look-Alike Sites CSV,
 # filters to the configured state, and writes a cleaned point layer (GeoPackage)
-# that Lab 3 ships. Students compute their own accessibility measures from these
+# that Lab 2A ships. Students compute their own accessibility measures from these
 # points; shipping a clean file means the lab does not depend on each student
 # having downloaded HRSA correctly.
 #

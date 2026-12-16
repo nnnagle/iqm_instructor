@@ -34,14 +34,14 @@ config <- list(
 
   # ---- Tract geometry source ------------------------------------------------
   # "cb"    = Census cartographic-boundary tracts (generalized, water-clipped):
-  #           smaller and cleaner for choropleths — the Lab 1 default.
+  #           smaller and cleaner for choropleths — the Lab 1A default.
   # "tiger" = full TIGER/Line tracts: precise boundaries, larger files.
   tract_boundary = "cb",
   cb_resolution  = "500k",    # "500k", "5m", or "20m"; used only when "cb"
 
   # ---- Candidate ACS variables ----------------------------------------------
   # The canonical ACS pull carries the full candidate set for the semester.
-  # Each lab's manifest selects the slice that lab distributes; Lab 1, for
+  # Each lab's manifest selects the slice that lab distributes; Lab 1A, for
   # example, ships only the poverty variables. Estimates (E) and margins of
   # error (M) are kept together so uncertainty stays visible from the start.
   acs_variables = c(

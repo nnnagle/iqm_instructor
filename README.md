@@ -13,10 +13,10 @@ labs. See [`docs/`](docs/) for the design and the session-by-session map.
 
 ```
 INPUT (authored, versioned here)          OUTPUT (generated, handed to students)
-  config.R          pinned vintages          dist/<year>/lab01/GEOG415_Project/  (+ .zip)
-  data/*.R          acquire + clean          dist/<year>/lab01/lab01_handout.pdf
-  labs/<lab>/       handout + templates      dist/<year>/lab02/project_files.zip
-  R/                shared helpers           dist/<year>/lab02/lab02_handout.pdf
+  config.R          pinned vintages          dist/<year>/lab1a/GEOG415_Project/  (+ .zip)
+  data/*.R          acquire + clean          dist/<year>/lab1a/lab1a_handout.pdf
+  labs/<lab>/       handout + templates      dist/<year>/lab1b/project_files.zip
+  R/                shared helpers           dist/<year>/lab1b/lab1b_handout.pdf
 ```
 
 `dist/` and `data/build/` are generated and git-ignored. `data/processed/` (the
@@ -31,15 +31,15 @@ build.R               # driver: builds canonical data, then each lab -> dist/
 R/                    # shared helpers (Census API, IO, packaging)
 data/
   acs.R  tiger.R      # acquire + clean each public source -> data/processed/<year>/
-  analytic.R          # analysis-ready candidate-indicator table (shipped in Lab 3)
-  hrsa.R              # cleaned HRSA health-center points (shipped in Lab 3)
+  analytic.R          # analysis-ready candidate-indicator table (shipped in Lab 2A)
+  hrsa.R              # cleaned HRSA health-center points (shipped in Lab 2A)
   build/<year>/       # raw downloads + provenance (git-ignored)
   processed/<year>/   # cleaned canonical data, shared by all labs
 labs/
-  lab01/
+  lab1a/
     manifest.R        # what this lab ships
     build.R           # assembles this lab's student package
-    handout/lab01.qmd # student handout (Quarto)
+    handout/lab1a.qmd # student handout (Quarto)
     templates/        # .Rproj boilerplate, 00_setup.R, student README
 dist/<year>/          # student packages (git-ignored)
 docs/                 # semester map + project plan
@@ -69,8 +69,8 @@ Do not commit the key or ship it in a student package.
 ## Build
 
 ```sh
-Rscript build.R          # build all implemented labs (currently lab01-lab04)
-Rscript build.R lab01    # build one lab
+Rscript build.R          # build all implemented labs (currently lab1a-lab2b)
+Rscript build.R lab1a    # build one lab
 ```
 
 The canonical data are built once and reused. Delete `data/processed/<year>/`
@@ -86,8 +86,8 @@ to force a re-download.
 4. Rebuild, then verify the package on the classroom R/RStudio setup: open the
    `.Rproj`, run `00_setup.R`, read both data files, do the join, make the first
    map.
-5. Distribute from `dist/<year>/lab01/`: the `GEOG415_Project.zip` (or the folder)
-   is the student project; `lab01_handout.pdf` is the handout.
+5. Distribute from `dist/<year>/lab1a/`: the `GEOG415_Project.zip` (or the folder)
+   is the student project; `lab1a_handout.pdf` is the handout.
 
 ## Distribution model
 
@@ -96,7 +96,7 @@ they are kept separate:
 
 - **The handout** (`<lab>_handout.pdf`) — reference material, delivered on its
   own. Handouts are never placed inside the student project.
-- **Project content** — Lab 1 ships the whole starter project
+- **Project content** — Lab 1A ships the whole starter project
   (`GEOG415_Project.zip`, unzipped once and opened); later labs ship
   `project_files.zip`, a `project_files/` folder mirroring the project layout
   that students unpack and drag into the project they already have.
@@ -108,13 +108,13 @@ Create `labs/<lab>/` with a `manifest.R`, a `build.R`, `templates/`, and a
 on the canonical pinned data, add it to `labs_needing_data` there too. An
 increment lab lists its additions in the manifest as `project_files`
 (destination-relative-to-project = source), and its `build.R` stages them under
-`project_files/` and zips that (see `labs/lab02/`).
+`project_files/` and zips that (see `labs/lab1b/`).
 
 A lab may also carry a `solution/` folder — an instructor/TA answer key (e.g.
-`labs/lab02/solution/lab02_solution.qmd`). It is versioned here but is **not**
+`labs/lab1b/solution/lab1b_solution.qmd`). It is versioned here but is **not**
 referenced by any manifest, so it never ships to students; only its rendered
 output is git-ignored.
 
-Lab 2 onward, students acquire data themselves (`tidycensus` + the HRSA CSV), so
+Lab 1B onward, students acquire data themselves (`tidycensus` + the HRSA CSV), so
 those labs ship no data — only a handout and templates. Each student needs a free
-Census API key in `~/.Renviron` (see `labs/lab02/templates/Renviron.example`).
+Census API key in `~/.Renviron` (see `labs/lab1b/templates/Renviron.example`).

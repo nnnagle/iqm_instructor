@@ -1,8 +1,8 @@
 # ==============================================================================
-# Analysis-ready tract dataset builder (for Lab 3).
+# Analysis-ready tract dataset builder (for Lab 2A).
 #
-# Builds the candidate need-indicator table students explore in Lab 3, so the
-# lab does not depend on each student having produced a correct dataset in Lab 2.
+# Builds the candidate need-indicator table students explore in Lab 2A, so the
+# lab does not depend on each student having produced a correct dataset in Lab 1B.
 # It mirrors what students/TAs do with tidycensus, but uses the raw Census API
 # (via the shared read_census_json helper) to avoid adding a dependency.
 #

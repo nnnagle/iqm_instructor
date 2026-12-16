@@ -1,0 +1,481 @@
+---
+title: "GEOG 415 — Lab 2B"
+subtitle: "Construct and challenge Rating v0.1"
+format:
+  pdf:
+    toc: true
+    number-sections: true
+    geometry: margin=1in
+  html:
+    toc: true
+    number-sections: true
+execute:
+  eval: false
+  echo: true
+---
+
+# Where this lab fits
+
+Last lab you chose the ingredients: the indicators your team kept, with reasons,
+in `metadata/indicator_decisions.md`. This lab you combine them into a single
+score — **Rating v0.1** — and then you immediately try to break it.
+
+Rating v0.1 is a **need** rating. It answers "which tracts show the greatest
+need for additional primary-care access?" using only the need indicators you
+kept. Your access measures (distance to the nearest health center, centers within
+15 km) stay **out** of the score on purpose; at the end of the lab you compare
+need against access, which is a sharper question than blending them together.
+
+Three rules for the whole lab:
+
+- **Every number in the score must be explainable** to someone who has never
+  seen R. If you can't say what a score of 72 means, you aren't done.
+- **Equal weighting is a choice, not the truth.** It is the baseline because it is
+  easy to understand and therefore easy to criticize.
+- **Write the rules down.** The scoring specification is graded as heavily as
+  the map.
+
+## Discuss first (before any code)
+
+With your team, write one sentence each:
+
+1. For each indicator you kept: does a *higher* value mean *more* need for
+   primary care, or less? (This is the indicator's **direction**.)
+2. If the rating ends up mostly matching the poverty map, is that a problem?
+   Why or why not?
+
+# Add this week's files to your project
+
+Same drag-in workflow as Labs 1B and 2A. This week's `project_files.zip` contains:
+
+- `R/score_tracts.R` — a short, commented function that turns percentiles into
+  a score (we read it together below),
+- `metadata/scoring_specification.md` — your scoring specification skeleton,
+- `report/rating_report.qmd` — your Rating v0.1 report skeleton,
+- `_quarto.yml` — a one-line Quarto setting. It goes in the **top folder** of
+  your project, next to `GEOG415_Project.Rproj` (replace it if you already have
+  one). It makes reports in `report/` run their code from the project root, so
+  they can use the same paths as your scripts, like `"data_raw/tn_tracts.gpkg"`.
+
+There is **no new data** this week. You build the rating from files you already
+have: `data_raw/tn_tract_analysis.csv`, `data_raw/tn_tracts.gpkg`, and
+`data_raw/tn_health_centers.gpkg`.
+
+Do the calculation in a new numbered script — the next number in your run order,
+e.g. `04_rating.R` — so the rating can be rebuilt from scratch. The script saves
+the rating to `data_processed/`; the report reads it from there.
+
+# Set up
+
+```r
+library(tidyverse)
+library(sf)
+
+source("R/score_tracts.R")
+
+d <- read_csv("data_raw/tn_tract_analysis.csv") |>
+  # read_csv() guesses the all-digit IDs are numbers; make them text again
+  # (as in Lab 1A) so they join to the tract geometry.
+  mutate(GEOID = as.character(GEOID),
+         county_geoid = as.character(county_geoid))
+```
+
+Write down the indicators **your team kept** in Lab 2A. Every step below uses
+this one vector, so a change of mind is a one-line edit:
+
+```r
+# EXAMPLE ONLY — replace with the indicators in YOUR indicator_decisions.md
+kept <- c("poverty_rate", "novehicle_rate", "uninsured_pct", "disability_pct")
+```
+
+# Direction: what makes priority go up?
+
+Before any arithmetic, each indicator needs a **direction**: does a higher value
+raise priority or lower it? For the need indicators in this project, higher
+values mean more need — a higher uninsured percentage, a higher share of
+households with no vehicle. So all of them point the same way, and none needs to
+be reversed.
+
+That will not always be true. If you ever include an indicator where *lower*
+means more need, you flip its percentile (use `100 - percentile`) so that, for
+every input, a high percentile means high priority. Record the direction of
+every indicator in your scoring specification, even when none is flipped — the
+reader should not have to guess.
+
+# Put the indicators on a common scale: percentiles
+
+Your indicators are on different scales: `poverty_rate` and `novehicle_rate` are
+**proportions** (0 to 1), while `uninsured_pct`, `age65_pct` and
+`disability_pct` are **percents** (0 to 100). You cannot average a proportion
+with a percent. Converting each indicator to a **percentile** solves this: every
+indicator becomes "where does this tract rank among Tennessee tracts, from 0 to
+100?"
+
+```r
+pct <- d |>
+  select(GEOID, all_of(kept)) |>
+  mutate(across(all_of(kept), ~ 100 * percent_rank(.x)))
+
+summary(pct)
+```
+
+`percent_rank()` ranks the tracts on one indicator and rescales the ranks to run
+from 0 (lowest value in the state) to 1 (highest); multiplying by 100 gives
+0–100. Tracts with a missing value stay missing (`NA`). Each indicator is
+converted separately, so a tract's percentile on one indicator does not depend
+on which other indicators you include.
+
+**Check your understanding** (one sentence each, in your report):
+
+- A tract has `uninsured_pct` percentile 90. What does that mean in words?
+- Percentiles keep the **order** of tracts but throw away the **distance**
+  between them. Find a pair of tracts whose percentiles are close but whose raw
+  values are far apart (or the reverse). Why might that matter for a rating?
+
+# The baseline: an equal-weight score
+
+Open `R/score_tracts.R` and read it with your team before you run it. It does
+four things:
+
+1. keeps only the indicators named in `weights`;
+2. reshapes to one row per tract × indicator, so every indicator gets the same
+   arithmetic;
+3. for each tract, takes the **weighted average** of its percentiles — the sum of
+   weight × percentile, divided by the sum of the weights it actually has;
+4. applies your **missing-data rule**, then adds a rank, a quintile, and the
+   top-20% priority flag.
+
+With every weight equal to 1, the weighted average is just the plain average of
+the tract's percentiles:
+
+```r
+w_base <- setNames(rep(1, length(kept)), kept)
+w_base   # every kept indicator, weight 1
+
+rating <- score_tracts(pct, w_base)
+summary(rating$score)
+```
+
+**Prove it to yourself.** Pick one tract, look at its percentiles, average them
+by hand (or with a calculator), and confirm you get the same score the function
+reports:
+
+```r
+one <- pct |> drop_na() |> slice(1)       # first tract with every indicator
+one
+rowMeans(select(one, all_of(kept)))       # your hand calculation
+rating |> filter(GEOID == one$GEOID)      # the function's answer
+```
+
+**What a score means.** A score of 80 says that, averaged across your
+indicators, this tract sits at about the 80th percentile of Tennessee tracts. It
+is a **relative** measure: it says how a tract compares with other Tennessee
+tracts, not how much need exists in absolute terms. If every tract in the state
+improved by the same amount, every score would stay the same.
+
+# Decide your missing-data rule
+
+Some tracts are missing one or more indicators — mostly tracts with no or very
+few residents, where a rate cannot be computed. How many?
+
+```r
+rating |> count(n_used)
+```
+
+Your team must choose a rule and defend it. The two main options:
+
+- **Not rated** (the default): a tract missing *any* included indicator gets no
+  score. Simple and honest, but those tracts drop out of the ranking.
+- **Average what's there**: a tract is scored on the indicators it has, as long
+  as it has at least some minimum number. Keeps more tracts, but their scores
+  rest on fewer inputs — and a different mix of inputs — than everyone else's.
+
+`max_missing` sets the rule: how many indicators a tract may be missing and
+still be scored. Set it once, and every rating in this lab uses it:
+
+```r
+max_missing <- 0      # "not rated": any missing input -> no score (the default)
+# max_missing <- 1    # or: score tracts missing at most one indicator
+
+rating <- score_tracts(pct, w_base, max_missing = max_missing)
+rating |> count(is.na(score))   # how many tracts are not rated under your rule
+```
+
+Whatever you choose: **never drop unrated tracts silently.** They stay in the
+data as `NA`, show grey on the map, and you list how many there are. Write the
+rule, and why, in your scoring specification.
+
+Once you have decided, save Rating v0.1 together with its component
+percentiles (you need those to explain individual tracts). The percentile
+columns get a `_pctl` suffix so nobody mistakes them for the raw rates:
+
+```r
+rating_v01 <- pct |>
+  rename_with(~ paste0(.x, "_pctl"), all_of(kept)) |>
+  left_join(rating, by = "GEOID") |>
+  left_join(select(d, GEOID, tract_name, county_geoid, total_population), by = "GEOID")
+
+write_csv(rating_v01, "data_processed/rating_v01.csv")
+```
+
+# Map the rating
+
+Map the five quintiles as a classed choropleth, the same way you mapped classes
+in Lab 1A:
+
+```r
+tracts <- st_read("data_raw/tn_tracts.gpkg")
+rmap <- tracts |>
+  select(GEOID) |>
+  left_join(rating_v01, by = "GEOID") |>
+  mutate(quintile = factor(quintile, levels = 1:5,
+                           labels = c("1 (lowest)", "2", "3", "4", "5 (highest)")))
+
+ggplot(rmap) +
+  geom_sf(aes(fill = quintile), color = NA) +
+  scale_fill_brewer(palette = "YlOrRd", na.value = "grey90",
+                    name = "Rating v0.1\nquintile") +
+  labs(title = "Rating v0.1: primary-care need, Tennessee tracts",
+       subtitle = "Equal-weight average of indicator percentiles; grey = not rated") +
+  theme_minimal()
+
+ggsave("figures/rating_map_v01.png", width = 10, height = 5, dpi = 300)
+```
+
+The top quintile is the **top-20% priority** flag. Where do the priority tracts
+cluster? Are they mostly in cities, mostly rural, or both?
+
+# Inspect the extremes — as places
+
+```r
+rating_v01 |> slice_min(rank, n = 10) |>
+  select(GEOID, tract_name, county_geoid, total_population, score)   # highest priority
+
+rating_v01 |> slice_max(rank, n = 10) |>
+  select(GEOID, tract_name, county_geoid, total_population, score)   # lowest priority
+```
+
+Look these tracts up: what kinds of places are they? Do any have very small
+populations, a university, a prison, or a military base — places where the
+rates may say little about community need? (You saw some of these in Lab 2A.)
+
+# Decompose surprising scores
+
+Pick **three tracts whose score surprised you** — a priority tract you didn't
+expect, or one you expected to be high that isn't. Put their GEOIDs in a vector
+and plot each tract's component percentiles:
+
+```r
+surprising <- c("47xxxxxxxxx", "47xxxxxxxxx", "47xxxxxxxxx")   # your picks
+
+rating_v01 |>
+  filter(GEOID %in% surprising) |>
+  pivot_longer(ends_with("_pctl"), names_to = "indicator", values_to = "percentile") |>
+  ggplot(aes(percentile, indicator)) +
+  geom_col() +
+  facet_wrap(~ paste(GEOID, "| score", round(score))) +
+  xlim(0, 100) +
+  theme_minimal()
+
+ggsave("figures/rating_decomposition_v01.png", width = 8, height = 4, dpi = 300)
+```
+
+For each tract: which components drive the score? Is it high because it is high
+on everything, or because one or two indicators are extreme? A score built on
+one extreme value deserves less confidence than one built on several.
+
+# Challenge it: change one design choice
+
+Now change **one** reasonable design choice and measure what happens. Your team
+chooses it — and must justify it in a sentence. Two kinds of change are
+allowed:
+
+- **Weight:** give one indicator more (or less) weight because you can argue it
+  is more directly tied to primary-care need. For example:
+
+  ```r
+  w_alt <- w_base
+  w_alt["uninsured_pct"] <- 2      # example: uninsurance counts double
+  ```
+
+- **Inclusion:** add or drop one indicator — for instance, drop one of a pair
+  you found redundant in Lab 2A. (If you *add* an indicator, add it to the `pct`
+  table first.)
+
+  ```r
+  w_alt <- w_base[names(w_base) != "novehicle_rate"]   # example: drop one
+  ```
+
+Score the tracts again with the alternative, **using the same missing-data rule**,
+so that the only thing that changes is the one choice you are testing:
+
+```r
+alt <- score_tracts(pct, w_alt, max_missing = max_missing)
+```
+
+Compare the two ratings on the tracts that are rated in both:
+
+```r
+comp <- rating |>
+  select(GEOID, score_base = score, rank_base = rank, q_base = quintile) |>
+  inner_join(select(alt, GEOID, score_alt = score, rank_alt = rank, q_alt = quintile),
+             by = "GEOID") |>
+  filter(!is.na(score_base), !is.na(score_alt))
+
+# How similar is the ORDER of tracts? (1 = identical ranking)
+cor(comp$score_base, comp$score_alt, method = "spearman")
+
+# How many tracts move to a different quintile, and in or out of the top 20%?
+comp |>
+  summarise(tracts         = n(),
+            changed_quintile = sum(q_base != q_alt),
+            entered_top20  = sum(q_alt == 5 & q_base != 5),
+            left_top20     = sum(q_base == 5 & q_alt != 5))
+```
+
+The **weight-sensitivity table** cross-tabulates baseline quintile against
+alternative quintile. Tracts on the diagonal did not move; everything off the
+diagonal changed category:
+
+```r
+sens <- comp |>
+  count(q_base, q_alt) |>
+  pivot_wider(names_from = q_alt, values_from = n, values_fill = 0,
+              names_prefix = "alt_q")
+sens
+write_csv(sens, "tables/weight_sensitivity.csv")
+```
+
+Finally, find the tracts that moved most and ask why:
+
+```r
+comp |>
+  mutate(rank_shift = rank_base - rank_alt) |>   # positive = moved UP in priority
+  slice_max(abs(rank_shift), n = 10)
+```
+
+A high correlation can hide real consequences. If the order barely changes but
+30 tracts enter or leave the top 20%, then for any program that funds "the top
+20%", the choice mattered a great deal. Say plainly, in your report, whether
+the choice you tested changes **who is prioritized**.
+
+# Is it measuring what you think?
+
+Ask directly: does Rating v0.1 measure **primary-care need**, or does it mostly
+reproduce something simpler — **poverty**, or **rurality**?
+
+```r
+# Poverty: how closely does the score follow poverty alone?
+pov <- rating_v01 |> left_join(select(d, GEOID, poverty_rate), by = "GEOID")
+cor(pov$score, pov$poverty_rate, method = "spearman", use = "complete.obs")
+
+# Rurality: use population density (people per square km) as a rough proxy.
+dens <- tracts |>
+  st_drop_geometry() |>
+  select(GEOID, land_area_m2) |>
+  left_join(select(rating_v01, GEOID, score, total_population), by = "GEOID") |>
+  mutate(density_km2 = total_population / (land_area_m2 / 1e6))
+
+cor(dens$score, dens$density_km2, method = "spearman", use = "complete.obs")
+```
+
+Do this whether or not your team kept poverty. If poverty **is** one of your
+inputs, part of the correlation is built in — the score contains poverty. A correlation near 1 would mean the
+other indicators add little; say what you see and what it implies.
+
+# Need versus access (comparison, not part of the score)
+
+The rating measures need. The project exists because need and access do not
+always line up. Recompute your Lab 2A access measure and set it **beside** the
+rating — not inside it:
+
+```r
+hc <- st_read("data_raw/tn_health_centers.gpkg")
+centroids_m <- st_centroid(st_transform(tracts, 5070))   # warning here is expected
+hc_m        <- st_transform(hc, 5070)
+nearest     <- st_nearest_feature(centroids_m, hc_m)
+
+access <- tibble(
+  GEOID = tracts$GEOID,
+  dist_nearest_km = as.numeric(
+    st_distance(centroids_m, hc_m[nearest, ], by_element = TRUE)) / 1000
+)
+
+far_cut <- quantile(access$dist_nearest_km, 0.8)   # the farthest 20% of tracts
+
+need_access <- rating_v01 |>
+  left_join(access, by = "GEOID") |>
+  mutate(group = case_when(
+    is.na(score)                         ~ "Not rated",
+    priority  & dist_nearest_km >= far_cut ~ "High need, far",
+    priority                             ~ "High need, nearer",
+    dist_nearest_km >= far_cut           ~ "Lower need, far",
+    TRUE                                 ~ "Lower need, nearer"
+  ))
+
+count(need_access, group)
+```
+
+"Far" here means the farthest 20% of tracts from any health center — a choice,
+like every threshold; you may justify a different one. Map the groups:
+
+```r
+tracts |>
+  select(GEOID) |>
+  left_join(need_access, by = "GEOID") |>
+  ggplot() +
+  geom_sf(aes(fill = group), color = NA) +
+  scale_fill_manual(values = c("High need, far"     = "#b2182b",
+                               "High need, nearer"  = "#ef8a62",
+                               "Lower need, far"    = "#67a9cf",
+                               "Lower need, nearer" = "grey85",
+                               "Not rated"          = "grey50")) +
+  labs(title = "Need (Rating v0.1) versus distance to the nearest health center",
+       fill = NULL) +
+  theme_minimal()
+
+ggsave("figures/need_vs_access_v01.png", width = 10, height = 5, dpi = 300)
+```
+
+Where are the high-need, far tracts? Remember what the access measure cannot
+see (Lab 2A): distance is measured from the tract centroid, in a straight line,
+and a health center on the map says nothing about its capacity or hours.
+
+# Write the scoring specification
+
+Open `metadata/scoring_specification.md` and fill in every section: inputs,
+directions, the percentile method, weights, the formula, the missing-data rule,
+the priority categories, the alternative you tested, and the **intended
+interpretation** — what a score means, and what it must not be used for. Write it
+so another team could rebuild your exact rating from the specification alone.
+
+# Reproducibility check
+
+Restart R and run your scripts in order from the top. Your rating script must
+rebuild `data_processed/rating_v01.csv`, `figures/rating_map_v01.png`, and
+`tables/weight_sensitivity.csv` from `data_raw/` with no manual steps, and
+`report/rating_report.qmd` must render from them. Add a `CHANGELOG.md` line for
+Lab 2B.
+
+# What to turn in: the Module 2 assignment
+
+Module 2 has **one** assignment, the **Exploratory Analysis & Rating
+Specification**, turned in now, at the end of Lab 2B. Submit everything from
+both Module 2 labs together.
+
+From Lab 2A (update them if your thinking changed while building the rating):
+
+- **`report/eda_brief.qmd`**, rendered — your exploratory analysis brief.
+- **`metadata/indicator_decisions.md`** — keep/drop with reasons.
+
+From Lab 2B:
+
+- **`report/rating_report.qmd`**, rendered — the rating map, highest and lowest
+  ten, three decomposed tracts, your one design change with the
+  weight-sensitivity table, the poverty/rurality check, and the need-versus-access
+  comparison, each with interpretation.
+- **`metadata/scoring_specification.md`** — complete.
+- **`data_processed/rating_v01.csv`**, figures in `figures/`, and
+  `tables/weight_sensitivity.csv`, all produced by code.
+
+Rating v0.1 is the version you will stress-test for uncertainty in Module 3.
