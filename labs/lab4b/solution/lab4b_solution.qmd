@@ -1,0 +1,426 @@
+---
+title: "GEOG 415 — Lab 4B SOLUTION / TA answer key"
+subtitle: "Build a modest multiple regression"
+format:
+  html:
+    toc: true
+execute:
+  eval: false     # set TRUE inside a project that has the Lab 1A–3B and 4B files
+  echo: true
+---
+
+<!--
+INSTRUCTOR / TA ONLY — not distributed to students.
+
+Reference run for Lab 4B, following the handout section by section. Run it from
+inside a student-shaped project that has data_raw/tn_tract_analysis.csv,
+tn_places_tract.csv, tn_county_metro.csv, tn_tracts.gpkg, R/score_tracts.R and
+R/spatial_tools.R. It rebuilds the example Rating v0.1 and Model 1 itself, so it
+does not depend on a team's saved files, and it writes nothing to the project.
+
+Teams use their OWN rating, outcome and predictors, so their numbers will
+differ. This key fits the handout's example (DIABETES with age65_pct and
+log_density) in full, then fits four predictor sets for every short-list
+outcome so a TA can check any team's choice. The last section lists the
+numbers this run produced.
+-->
+
+```{r setup}
+library(tidyverse)
+library(sf)
+library(broom)
+
+source("R/score_tracts.R")
+source("R/spatial_tools.R")
+
+ids <- cols(GEOID = col_character(), county_geoid = col_character())
+
+d      <- read_csv("data_raw/tn_tract_analysis.csv", col_types = ids)
+places <- read_csv("data_raw/tn_places_tract.csv",
+                   col_types = cols(GEOID = col_character()))
+metro  <- read_csv("data_raw/tn_county_metro.csv",
+                   col_types = cols(county_geoid = col_character()))
+tracts <- st_read("data_raw/tn_tracts.gpkg", quiet = TRUE)
+
+all5        <- c("poverty_rate", "novehicle_rate", "uninsured_pct", "age65_pct", "disability_pct")
+kept        <- c("poverty_rate", "novehicle_rate", "uninsured_pct", "disability_pct")
+max_missing <- 0
+
+short_list <- c("GHLTH", "DIABETES", "BPHIGH", "COPD", "CHECKUP")
+```
+
+## Rebuild the example Rating v0.1 (as in Lab 2B)
+
+```{r rating-v01}
+pct <- d |>
+  select(GEOID, all_of(all5)) |>
+  mutate(across(all_of(all5), ~ 100 * percent_rank(.x)))
+
+w_v01 <- setNames(rep(1, length(kept)), kept)
+
+rating_v01 <- pct |>
+  select(GEOID, all_of(kept)) |>
+  rename_with(~ paste0(.x, "_pctl"), all_of(kept)) |>
+  left_join(score_tracts(pct, w_v01, max_missing = max_missing), by = "GEOID") |>
+  left_join(select(d, GEOID, tract_name, county_geoid, total_population), by = "GEOID")
+
+land <- tracts |> st_drop_geometry() |> select(GEOID, land_area_m2)
+```
+
+## Discuss first: what to look for
+
+1. **The score's coefficient stays the same after adding age.** Good answers:
+   the score's relationship with the outcome is not explained by differences in
+   age between high- and low-scoring tracts. If it had dropped to nearly zero,
+   the Model 1 relationship would have been mostly an age difference that the
+   score happened to track. Strong answers note that "the same" still does not
+   make the relationship causal.
+2. **More predictors, higher R².** $R^2$ cannot fall when a predictor is added,
+   even a useless one, so a higher $R^2$ alone says nothing about whether the
+   predictor belongs. Credit answers that mention adjusted $R^2$, a reason
+   stated in advance, or the risk of fitting noise.
+
+## Model 2 in full (the handout's example: DIABETES, age65_pct + log_density)
+
+```{r fit}
+outcome <- "DIABETES"
+
+dat <- places |>
+  filter(measureid == outcome) |>
+  select(GEOID, value) |>
+  inner_join(select(rating_v01, GEOID, tract_name, county_geoid,
+                    total_population, score),
+             by = "GEOID") |>
+  filter(!is.na(score)) |>
+  left_join(select(d, GEOID, age65_pct), by = "GEOID") |>
+  left_join(land, by = "GEOID") |>
+  left_join(select(metro, county_geoid, metro_status), by = "county_geoid") |>
+  mutate(density = total_population / (land_area_m2 / 1e6),
+         log_density = log10(density))
+
+nrow(dat)                          # 1,675, the same tracts as Model 1
+sum(is.na(dat$age65_pct))          # 0
+min(dat$density)                   # about 3.6: no zero densities
+
+m1 <- lm(value ~ score, data = dat)
+m2 <- lm(value ~ score + age65_pct + log_density, data = dat)
+
+coefs2 <- tidy(m2, conf.int = TRUE)
+coefs2
+glance(m2) |> select(r.squared, adj.r.squared, sigma, nobs)
+```
+
+Model interpretation for the example (teams' wording will differ):
+
+> Among tracts with the same share of older residents and the same density,
+> tracts that score 10 points higher have, on average, about 1.2 percentage
+> points more adults with diagnosed diabetes (95% CI 1.1 to 1.2), unchanged from
+> Model 1. Among tracts with the same score and density, 10 percentage points
+> more residents aged 65+ goes with about 1.5 points more diabetes (95% CI about
+> 1.2 to 1.7). Among tracts with the same score and age share, a tract ten times
+> as dense has about 0.3 points less diabetes (95% CI about 0.1 to 0.5).
+
+Common mistakes to watch for:
+
+- **Unconditional language:** "older tracts have more diabetes" for a Model 2
+  coefficient, with no "holding score and density fixed".
+- **Reading `log_density` per person per km².** Its coefficient is per *tenfold*
+  change in density.
+- **Different tracts in the two models.** A team whose predictor has missing
+  values (not the case for this menu with the example rating) would compare
+  models fitted to different tracts. The handout's `nrow(dat)` check catches it.
+- **Using `density` untransformed** after the histogram: accept only if they
+  explain why.
+- **Adding many predictors,** or rating components, to raise $R^2$: the menu and
+  the "one to three, each with a reason" rule exist to prevent this.
+- **`metro_status` read as a slope.** Its rows are differences from the
+  reference category (Metropolitan), holding the other predictors fixed.
+
+## Compare with Model 1: the score's coefficient, and one predictor alone
+
+```{r compare-coefficients}
+bind_rows(
+  tidy(m1, conf.int = TRUE) |> mutate(model = "Model 1"),
+  coefs2 |> mutate(model = "Model 2")
+) |>
+  filter(term == "score") |>
+  mutate(per_10 = 10 * estimate, ci_low_10 = 10 * conf.low, ci_high_10 = 10 * conf.high) |>
+  select(model, per_10, ci_low_10, ci_high_10)
+
+# Each new predictor alone vs. in Model 2
+c(age_alone     = coef(lm(value ~ age65_pct, data = dat))[["age65_pct"]],
+  age_in_model2 = coef(m2)[["age65_pct"]])
+c(density_alone     = coef(lm(value ~ log_density, data = dat))[["log_density"]],
+  density_in_model2 = coef(m2)[["log_density"]])
+
+# Why one changes and the other does not: how the predictors relate
+cor(dat$score, dat$age65_pct)
+cor(dat$score, dat$log_density)
+cor(dat$age65_pct, dat$log_density)
+```
+
+In the example, **age** has nearly the same slope alone (about 0.150) and in
+Model 2 (about 0.145): age is almost unrelated to the example score (correlation
+about −0.02). **Log density** changes a lot: about −1.0 alone, about −0.31 in
+Model 2. Denser tracts have fewer older residents (correlation about −0.41), so
+on its own density partly stands in for age. This is the confounding idea from
+Module 2. A good answer recognizes that a predictor's slope depends on what else
+is in the model, and why. Teams may compare either predictor; check the numbers
+for their choice.
+
+## Compare the fit
+
+```{r compare-fit}
+model_comparison <- bind_rows(
+  glance(m1) |> mutate(model = "Model 1"),
+  glance(m2) |> mutate(model = "Model 2")
+) |>
+  select(model, nobs, r.squared, adj.r.squared, sigma)
+model_comparison
+```
+
+Expected reading: Model 2 describes more of the variation ($R^2$ about 0.39 to
+0.48) and its typical error is smaller (sigma about 3.1 to 2.9 points). Adjusted
+$R^2$ moves almost exactly with $R^2$, because 1,675 tracts and three predictors
+make the penalty tiny. Credit teams that say the improvement is real but modest
+and that most of the variation is still undescribed.
+
+## Diagnostics for Model 2
+
+```{r diagnostics}
+par(mfrow = c(2, 2))
+plot(m2)
+par(mfrow = c(1, 1))
+```
+
+In the example the four plots look much like Model 1's: the fan shape in
+Scale-Location remains and the upper tail of the Q-Q plot still peels away. A
+few tracts now have higher leverage (unusual combinations of age and density),
+but no tract approaches the Cook's distance lines. The new predictors did not fix the
+diagnostics. A good answer says so plainly. Penalize claims that a better $R^2$
+"fixed" the assumptions.
+
+## Where Model 2 still fails
+
+```{r residuals}
+res1 <- augment(m1, data = dat)
+res2 <- augment(m2, data = dat)
+
+# The largest Model 1 residuals, before and after
+res1 |>
+  select(GEOID, tract_name, resid_model1 = .resid) |>
+  left_join(select(res2, GEOID, resid_model2 = .resid), by = "GEOID") |>
+  slice_max(abs(resid_model1), n = 10)
+
+# By metro status
+res2 |>
+  left_join(select(res1, GEOID, resid_model1 = .resid), by = "GEOID") |>
+  group_by(metro_status) |>
+  summarise(n = n(),
+            mean_resid_model1 = mean(resid_model1),
+            mean_resid_model2 = mean(.resid))
+
+# By county (larger counties; a TA check, not in the handout)
+res2 |>
+  left_join(select(res1, GEOID, resid_model1 = .resid), by = "GEOID") |>
+  left_join(select(metro, county_geoid, county_name), by = "county_geoid") |>
+  group_by(county_name) |>
+  summarise(n = n(), model1 = mean(resid_model1), model2 = mean(.resid)) |>
+  filter(n >= 40) |>
+  arrange(model2)
+```
+
+Expected reading for the example:
+
+- **The Memphis cluster stays.** The largest Shelby County residuals barely move
+  (the largest goes from about +15.4 to +13.7 points), and the county's mean
+  residual grows (about +2.4 to +2.9). Age and density do not explain why
+  Memphis tracts have more diabetes than their score predicts.
+- **The young, high-poverty tracts move toward zero** (Davidson tract 165 from
+  about −13.4 to −10.6; Knox tract 69.02 from −12.0 to −9.0), as the age
+  hypothesis from Lab 4A suggests, but they remain large.
+- **The urban–rural pattern reverses sign.** After adding density and age,
+  micropolitan and outside-CBSA tracts average slightly *below* the line.
+  Credit teams that notice and do not overinterpret a difference of a few
+  tenths of a point.
+
+## Moran's I
+
+```{r moran}
+bind_rows(
+  outcome = moran_residuals(dat, tracts, resid = "value"),
+  model1  = moran_residuals(res1, tracts),
+  model2  = moran_residuals(res2, tracts),
+  .id = "what"
+)
+```
+
+Model answers for the three questions:
+
+1. **How much clustering is removed?** For diabetes, Moran's I falls from about
+   0.66 (the outcome) to 0.51 (Model 1) to 0.49 (Model 2). Model 1 removes some
+   of the clustering, because the score itself is clustered; Model 2 removes
+   almost no more. The residuals remain strongly clustered.
+2. **Consequence for the intervals.** Clustered residuals mean the tracts are not
+   independent, so the effective sample size is smaller than the number of
+   tracts and the reported standard errors and intervals are too narrow
+   (Clifford, Richardson & Hémon, 1989, *Biometrics* 45:123–134). By how much is
+   not measured in this course. Strong answers add that the p-values are too
+   small for the same reason.
+3. **What could still be missing.** Accept candidates that vary by place, could
+   affect the outcome, are not in the model, and are stated as things to check,
+   with the data that would be needed. The possibility that some clustering
+   comes from how PLACES estimates are produced is in the handout; credit teams
+   that discuss it as one possibility among others, not as the answer.
+   Penalize causal claims about named places and explanations that rely on
+   stereotypes.
+
+On the statistic itself: the p-values are effectively zero for every model. A
+good answer says, as the handout does, that the size of Moran's I matters more
+than its p-value with 1,675 tracts.
+
+## All five short-list outcomes, four predictor sets
+
+The same comparison for every outcome a team could choose, with the predictor
+sets teams are most likely to use. A plain loop, one row per outcome and model.
+
+```{r short-list}
+specs <- c(
+  "Model 1"                = "value ~ score",
+  "+ age"                  = "value ~ score + age65_pct",
+  "+ log density"          = "value ~ score + log_density",
+  "+ age + log density"    = "value ~ score + age65_pct + log_density",
+  "+ age + metro status"   = "value ~ score + age65_pct + metro_status"
+)
+
+rows <- list()
+
+for (o in short_list) {
+  dat_o <- places |>
+    filter(measureid == o) |>
+    select(GEOID, value) |>
+    inner_join(select(rating_v01, GEOID, county_geoid, total_population, score),
+               by = "GEOID") |>
+    filter(!is.na(score)) |>
+    left_join(select(d, GEOID, age65_pct), by = "GEOID") |>
+    left_join(land, by = "GEOID") |>
+    left_join(select(metro, county_geoid, metro_status), by = "county_geoid") |>
+    mutate(log_density = log10(total_population / (land_area_m2 / 1e6)))
+
+  for (s in names(specs)) {
+    m <- lm(as.formula(specs[[s]]), data = dat_o)
+    g <- glance(m)
+    rows[[paste(o, s)]] <- tibble(
+      outcome      = o,
+      model        = s,
+      r_squared    = g$r.squared,
+      adj_r_sq     = g$adj.r.squared,
+      sigma        = g$sigma,
+      score_per_10 = 10 * coef(m)[["score"]],
+      moran_i      = moran_residuals(augment(m, data = dat_o), tracts)$moran_i
+    )
+  }
+}
+
+short_tab <- bind_rows(rows)
+short_tab |> print(n = Inf, width = Inf)
+```
+
+What a TA should expect (example rating):
+
+- **The score's coefficient barely moves** for any outcome or predictor set. In
+  this course's example, the rating's relationship with each outcome is not
+  explained by age, density or metro status.
+- **Age adds the most** for BPHIGH ($R^2$ about 0.29 to 0.49) and especially
+  CHECKUP, whose $R^2$ jumps from about 0.01 to about 0.31 with age added. A CHECKUP team should see
+  that age describes checkups far better than the rating does.
+- **Density matters most for COPD and BPHIGH.** COPD is the one outcome where
+  the predictors remove much of the clustering (Moran's I about 0.51 to 0.24
+  with age and log density).
+- **GHLTH barely changes** with any predictor set ($R^2$ about 0.60 to 0.61;
+  Moran's I about 0.31).
+- **Age + metro status vs. age + log density:** nearly the same for GHLTH and
+  DIABETES; log density fits better for BPHIGH and much better for COPD
+  ($R^2$ about 0.57 vs. 0.65). Either choice can earn full credit if it was
+  reasoned in advance.
+- **CHECKUP's clustering rises slightly** when age is added (Moran's I about
+  0.58 to 0.60): a better fit can leave residuals as clustered as before, or
+  more.
+
+## Model card: what good looks like
+
+- **Purpose** states the question and the decision it informs, and the intended
+  users are specific (a county health department, a funder), not "everyone".
+- **Inputs** table: every variable with units, source and years; the log
+  transformation recorded.
+- **Performance**: $R^2$ and sigma for both models, Moran's I for both, and
+  named places where Model 2 fits worst. Numbers match the saved tables.
+- **Assumptions table**: each assumption answered from the team's own plots and
+  Moran's I, with a consequence. Independence must be marked as not holding,
+  with the Moran's I as evidence.
+- **Inappropriate uses**: at least two beyond the example. Good ones: predicting
+  one tract's prevalence; treating coefficients as effects of changing a tract;
+  using the model to judge whether a program worked (CDC cautions against using
+  PLACES for program evaluation, as in Lab 3B); ranking tracts within Memphis (or
+  wherever the model fails most) as if the model fit there.
+- **Ethical considerations**: names who the model describes worst and who could
+  be harmed if resources followed it, without stereotyping.
+
+## Report: what Part B should contain
+
+- **Predictors and why:** each tied to a Lab 4A missing process, expected
+  direction written before fitting, log transformation justified by the
+  histogram.
+- **Results:** every coefficient as a conditional sentence with its interval;
+  the score's coefficient in both models and what the change means; one
+  predictor alone vs. in the model, with the confounding interpretation.
+- **Comparison:** the table; $R^2$, adjusted $R^2$ and sigma in words; diagnostics
+  compared honestly.
+- **Clustering:** residual maps, Moran's I for outcome, Model 1 and Model 2;
+  consequence for the intervals; candidate missing processes as hypotheses.
+- **What the models can and cannot tell a user of the rating.**
+- **Limitations, purpose, reproducibility** updated for both labs.
+
+## Grading notes
+
+- **Predictors chosen for reasons,** stated before fitting, one to three of them.
+- **Conditional interpretation** of every coefficient, in units, with intervals.
+  `log_density` read per tenfold change.
+- **Same tracts in both models** (checked).
+- **Coefficient change interpreted:** what a stable or shifting score
+  coefficient means; one predictor alone vs. in the model.
+- **Fit compared with $R^2$, adjusted $R^2$ and sigma,** without treating a higher
+  $R^2$ as a better rating.
+- **Diagnostics compared honestly,** including "no change".
+- **Moran's I interpreted by size,** not p-value; consequence for the intervals
+  stated; no causal claims about places.
+- **Model card complete,** numbers matching the tables, at least two of the
+  team's own inappropriate uses.
+- **Reproducible:** the script rebuilds `model2.rds`, `model2_residuals.csv`,
+  `model2_coefficients.csv`, `model_comparison.csv` and both figures; the report
+  renders from saved files.
+- **Module 4 package complete** (see the handout's turn-in list).
+
+## Reference results (TN, ACS 2020–2024, PLACES 2024 release, example rating)
+
+From the rendered reference run (December 2026). Use it to sanity-check a
+team's output, not as an answer key: teams with other choices get other numbers.
+
+| Quantity | Reference value |
+|----------|-----------------|
+| Tracts in both models | 1,675 (density 3.6 to 16,168 per km²) |
+| DIABETES Model 2: score per 10 (95% CI) | 1.18 (1.11 to 1.24); Model 1: 1.17 (1.10 to 1.24) |
+| DIABETES Model 2: age65_pct per point (95% CI) | 0.145 (0.124 to 0.167) |
+| DIABETES Model 2: log_density per tenfold (95% CI) | −0.31 (−0.52 to −0.10) |
+| DIABETES R² / adjusted R² / sigma, Model 1 → Model 2 | 0.394 / 0.394 / 3.09 → 0.478 / 0.477 / 2.87 |
+| DIABETES Moran's I: outcome / Model 1 / Model 2 | 0.66 / 0.51 / 0.49 |
+| DIABETES mean residual, metro / micro / outside, Model 2 | +0.12 / −0.43 / −0.35 |
+| DIABETES Shelby County mean residual, Model 1 → Model 2 | +2.41 → +2.93 |
+| DIABETES: age65_pct alone / in Model 2 | 0.150 / 0.145 |
+| DIABETES: log_density alone / in Model 2 | −1.02 / −0.31 |
+| Correlations: score–age / score–log density / age–log density | −0.02 / −0.04 / −0.41 |
+| Stroke (the handout's model paragraph): score per 10, Model 2 (95% CI) | 0.45 (0.43 to 0.47) |
+| Stroke: age65_pct per 10 points (95% CI) | 0.53 (0.46 to 0.60) |
+
+The per-outcome table produced by the `short-list` chunk is the reference for
+other outcomes and predictor sets.
