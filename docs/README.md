@@ -87,3 +87,12 @@ follows these where the documents disagree.
   agreement is partly built in), quotes CDC's caution against program
   evaluation, and does not state a confidence level for PLACES's limits (the
   metadata gives none). No AI exercise in 3B.
+- **Lab 4A simple regression:** the response is the team's Lab 3B PLACES
+  outcome and the predictor is the Rating v0.1 score (a single component is
+  left for 4B). Coefficient tables use `broom` (installed with the tidyverse);
+  diagnostics use base R `plot(model)` saved with `png()`. The residual map is
+  saved for Module 6. Moran's I, multiple regression, transformations and the
+  model card are in 4B. The Module 4 report template
+  (`report/model_report.qmd`) ships in 4A, with worked examples on a stroke
+  model the template fits from the team's own rating. The protocol-only AI
+  stage goes in 4B or 5A, whichever is lighter.

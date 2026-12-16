@@ -1,0 +1,473 @@
+---
+title: "GEOG 415 — Lab 4A"
+subtitle: "Fit and diagnose a simple linear model"
+format:
+  pdf:
+    toc: true
+    number-sections: true
+    geometry: margin=1in
+  html:
+    toc: true
+    number-sections: true
+execute:
+  eval: false
+  echo: true
+---
+
+# Where this lab fits
+
+Module 4 asks: **how do we describe relationships?**
+
+In Lab 3B you split the tracts into two groups, priority and other, and compared
+the averages of your outcome. That threw away most of what the rating says: a
+tract just inside the top 20% counted the same as the highest-scoring tract in
+the state. A **regression model** uses the whole range. It describes how the
+outcome changes, on average, as the rating score changes, with one straight
+line.
+
+A model is a simplified description, and every model leaves something out. This
+lab has two halves:
+
+1. **Fit and interpret** the simplest model: your Lab 3B outcome described by
+   your rating score.
+2. **Find where it fails.** Check its assumptions, find the tracts it describes
+   worst, put them on a map, and ask what the model is missing.
+
+Three rules for the whole lab:
+
+- **State the question before you fit.** Write down what the model is for and
+  what its slope would mean, before you run `lm()`.
+- **"Associated with", not "causes".** A slope describes how the outcome differs
+  between tracts with different scores. It does not say what would happen if a
+  tract's score changed.
+- **A residual is a place.** Every large error is a real tract, with real
+  people. Find out where it is before you explain it.
+
+## Discuss first (before any code)
+
+With your team, write one sentence each:
+
+1. A model finds that tracts scoring 10 points higher on a rating have, on
+   average, 1.2 percentage points more of some health condition. A reporter
+   writes: "Raising a neighborhood's rating by 10 points would raise the
+   condition by 1.2 points." What is wrong with that sentence?
+2. Suppose a model describes most of Tennessee well, but in one city nearly every
+   tract has much more of the outcome than the model predicts. Is that a failure
+   of the model, a failure of the rating, or a finding? Who would want to know?
+
+# Add this week's files to your project
+
+Same drag-in workflow as before. This week's `project_files.zip` contains one
+file:
+
+- `report/model_report.qmd` — your **Module 4 report**, the *Model & Geographic
+  Diagnostics Report*. You start it in this lab and finish it in Lab 4B. As in
+  Module 3, it contains worked examples, computed from your own files. Read them
+  first.
+
+This lab uses no new data. You need files you already have:
+`data_processed/rating_v01.csv` (Lab 2B), `data_raw/tn_places_tract.csv` (Lab
+3B), `data_raw/tn_county_metro.csv` (Lab 3A) and `data_raw/tn_tracts.gpkg`.
+
+Do the work in a new numbered script, the next in your run order, e.g.
+`07_model1.R`.
+
+# Set up
+
+```r
+library(tidyverse)
+library(sf)
+library(broom)   # tidy tables from models; installed with the tidyverse
+
+ids <- cols(GEOID = col_character(), county_geoid = col_character())
+
+rating_v01 <- read_csv("data_processed/rating_v01.csv", col_types = ids)
+places     <- read_csv("data_raw/tn_places_tract.csv",
+                       col_types = cols(GEOID = col_character()))
+metro      <- read_csv("data_raw/tn_county_metro.csv",
+                       col_types = cols(county_geoid = col_character()))
+tracts     <- st_read("data_raw/tn_tracts.gpkg")
+```
+
+Use the outcome your team chose in Lab 3B. Build the same table as in Lab 3B,
+keeping a few more rating columns:
+
+```r
+outcome <- "DIABETES"   # EXAMPLE ONLY: YOUR team's Lab 3B outcome
+
+dat <- places |>
+  filter(measureid == outcome) |>
+  select(GEOID, value, ci_low, ci_high) |>
+  inner_join(select(rating_v01, GEOID, tract_name, county_geoid,
+                    total_population, score, priority),
+             by = "GEOID") |>
+  filter(!is.na(score))
+
+nrow(dat)
+```
+
+# State the modeling question
+
+Before fitting anything, open `report/model_report.qmd`, read the worked example
+in "The modeling question", and write your own. It must name:
+
+- the **response** (the variable being described: your outcome, in percentage
+  points of adults) and the **predictor** (the variable used to describe it: the
+  rating score, 0 to 100);
+- what the **slope** would mean, in words and units, if the model were right;
+- what the model is **for**: what a reader could do with it, and what they
+  should not do with it.
+
+Writing this first matters. A model fitted without a question gives you numbers
+you cannot judge.
+
+# Look first
+
+Plot the outcome against the score, with two lines: the straight line a
+regression would fit, and a flexible curve that follows the data without
+assuming a straight line (a "loess" smoother).
+
+```r
+ggplot(dat, aes(x = score, y = value)) +
+  geom_point(alpha = 0.3, size = 0.8) +
+  geom_smooth(method = "lm", formula = y ~ x, se = FALSE, color = "black") +
+  geom_smooth(method = "loess", formula = y ~ x, se = FALSE,
+              color = "orange", linetype = "dashed") +
+  labs(x = "Rating v0.1 score",
+       y = paste0(outcome, " (% of adults, PLACES 2024)")) +
+  theme_minimal()
+
+ggsave("figures/model1_scatter.png", width = 7, height = 5, dpi = 300)
+```
+
+Does the straight line follow the curve, or does the curve bend away from it
+somewhere? Does the spread of the points around the line look about the same
+from left to right? Keep your answers: the diagnostics below check them.
+
+# Fit the model
+
+A simple linear regression describes the outcome as a straight line in the
+score, plus an error for each tract:
+
+$$
+\text{outcome}_i = b_0 + b_1 \times \text{score}_i + e_i
+$$
+
+$b_0$ is the **intercept** (the line's value at a score of 0), $b_1$ the
+**slope** (how much the line rises for each one-point increase in score), and
+$e_i$ the **residual** for tract $i$: what the line gets wrong for that tract.
+`lm()` chooses $b_0$ and $b_1$ to make the residuals as small as possible, in
+the sense of the smallest sum of squared residuals ("least squares").
+
+```r
+m1 <- lm(value ~ score, data = dat)
+summary(m1)
+```
+
+Read `value ~ score` as "value described by score". `summary()` prints a lot.
+The table you need is easier to read with `tidy()`, which also gives confidence
+intervals:
+
+```r
+coefs <- tidy(m1, conf.int = TRUE)
+coefs
+
+glance(m1)   # one row of whole-model numbers; we use r.squared and sigma
+```
+
+## Interpret the slope
+
+The `estimate` in the `score` row is the slope. In the course's example, the
+slope for diabetes is about 0.12: tracts that score one point higher have, on
+average, about 0.12 percentage points more adults with diagnosed diabetes. One
+rating point is a tiny step, so scale it to something meaningful:
+
+```r
+slope <- coefs$estimate[2]
+10 * slope    # difference in the outcome for tracts 10 score points apart
+```
+
+Write your slope as a sentence in units. Use "tracts that score higher
+have…", not "raising the score raises…": the model compares tracts; it does not
+describe what would happen to one tract if its score changed.
+
+## Interpret the intercept
+
+The intercept is the line's value at a score of 0. Is a score of 0 inside your
+data?
+
+```r
+range(dat$score)
+```
+
+If no tract scores near 0, the intercept is an **extrapolation**: the line
+extended past the data. It anchors the line, but it describes no real tract.
+Say whether yours does.
+
+## Fitted values
+
+A **fitted value** is the line's value at a tract's score: the model's
+description of a typical tract with that score. Compare two kinds of tract:
+
+```r
+predict(m1, newdata = tibble(score = c(20, 80)))
+```
+
+How different are the fitted values for a tract scoring 20 and one scoring 80?
+Is that difference large compared with the outcome's range across Tennessee?
+
+## How sure are we of the slope?
+
+The `std.error`, `conf.low` and `conf.high` columns give the slope's standard
+error and its 95% confidence interval. Report them in the Module 3 order:
+**size first** (the slope, in units), **then the interval, then the p-value**.
+
+The interval comes with the assumptions you discussed in Lab 3B, and one more
+that this lab tests directly: that the residuals of different tracts are
+independent of each other. Hold on to that; the residual map will tell you
+whether it is believable.
+
+## How much does the line describe?
+
+`r.squared` in `glance(m1)` is the share of the tract-to-tract variation in the
+outcome that the straight line describes, from 0 (none) to 1 (all). `sigma` is
+the typical size of a residual, in the outcome's units.
+
+A small $R^2$ with a clear slope is not a contradiction: the outcome can differ
+reliably with the score on average, while most of the variation between tracts
+comes from something else. What is your $R^2$, and what does it leave to
+"something else"?
+
+# Fitted values and residuals for every tract
+
+`augment()` adds the fitted value and residual (and some diagnostics) to every
+row of your data:
+
+```r
+res <- augment(m1, data = dat)
+
+res |>
+  select(GEOID, tract_name, score, value, .fitted, .resid) |>
+  head()
+```
+
+A **residual** is observed minus fitted: `.resid = value - .fitted`.
+
+- A **positive** residual: the tract has *more* of the outcome than the line
+  predicts for its score.
+- A **negative** residual: it has *less* than predicted.
+
+Check one row by hand: does `value - .fitted` equal `.resid`?
+
+# Diagnostics: does the model's description hold up?
+
+`lm()` will always draw a line. Whether the line, its interval and its p-value
+mean anything depends on assumptions. R draws four standard diagnostic plots
+with one command. Save them to a file:
+
+```r
+png("figures/model1_diagnostics.png", width = 9, height = 8, units = "in", res = 200)
+par(mfrow = c(2, 2))   # four plots on one page
+plot(m1)
+dev.off()
+```
+
+(`png()` opens a file, `plot()` draws into it, and `dev.off()` closes it. Open
+the file to see the plots, or run `par(mfrow = c(2, 2)); plot(m1)` to see them
+in RStudio.) R labels the few most extreme points with their **row number** in
+`dat`; `dat[1183, ]` shows which tract row 1183 is.
+
+Each plot checks one assumption. For each, write down what you see and what it
+means for your model.
+
+| Plot | Assumption it checks | What a problem looks like |
+|------|----------------------|---------------------------|
+| **Residuals vs Fitted** | **Linearity**: a straight line fits the average pattern | The red line curves away from zero |
+| **Q-Q Residuals** | **Normality** of the residuals | Points peel away from the dashed line at the ends |
+| **Scale-Location** | **Constant variance**: the residuals' spread is the same everywhere | The red line rises or falls; a fan shape |
+| **Residuals vs Leverage** | **No single tract controls the line** | Points beyond the dashed Cook's distance lines |
+
+How much each problem matters:
+
+- **Curvature** means the line misdescribes the relationship: it will be too
+  high in some range of scores and too low in another, and the slope is only an
+  average of a changing rate. Compare with the orange curve you drew earlier.
+- **Non-normal residuals** matter little for the slope's interval when there
+  are hundreds of tracts. They matter more if you wanted to say how far a single
+  tract is likely to fall from the line.
+- **Non-constant spread** means the standard errors `lm()` reports may be wrong,
+  so the interval may be too. It also means the line describes some kinds of
+  tract more precisely than others.
+- **Influence** is checked in the next section. R draws dashed Cook's distance
+  lines only where they fit inside the plot; if you see none, no tract comes
+  close to them.
+
+One assumption has **no plot here: independence**. That one needs a map.
+
+## Influential tracts
+
+**Cook's distance** (`.cooksd`) measures how much the fitted line would change
+if a tract were left out. Look at the five tracts with the largest values:
+
+```r
+res |>
+  slice_max(.cooksd, n = 5) |>
+  select(GEOID, tract_name, total_population, score, value, .fitted, .resid, .cooksd)
+```
+
+Then refit the model without them and compare the slopes:
+
+```r
+top5 <- slice_max(res, .cooksd, n = 5)
+m1_without <- lm(value ~ score, data = filter(dat, !GEOID %in% top5$GEOID))
+
+coef(m1)["score"]
+coef(m1_without)["score"]
+```
+
+If the slope barely moves, no single tract is driving your result. If it moves a
+lot, your conclusions rest on a handful of places, and you need to say which.
+
+# The geography of the residuals
+
+## Map them
+
+Join the residuals to the tract boundaries and map them. Use a **diverging**
+color scale: one color for positive residuals, another for negative, and a pale
+middle for tracts the line describes well.
+
+```r
+res_map <- tracts |>
+  select(GEOID) |>
+  left_join(select(res, GEOID, .resid), by = "GEOID")
+
+ggplot(res_map) +
+  geom_sf(aes(fill = .resid), color = NA) +
+  scale_fill_gradient2(low = "#2166ac", mid = "grey95", high = "#b2182b",
+                       midpoint = 0, na.value = "grey60",
+                       name = "Residual\n(points)") +
+  labs(title = paste("Model 1 residuals:", outcome, "described by rating score"),
+       subtitle = "Red: more than the model predicts. Blue: less. Grey: not in the model.") +
+  theme_void()
+
+ggsave("figures/model1_residual_map.png", width = 9, height = 5, dpi = 300,
+       bg = "white")   # theme_void() has no background of its own
+```
+
+You will come back to this map in Module 6, so save it carefully.
+
+Look at the map before you look at any table. Are the red and blue tracts
+scattered at random, like salt and pepper? Or do they form **clusters**: whole
+cities, regions or kinds of places where the model is consistently too low or
+too high?
+
+## Do the errors follow a kind of place?
+
+One quick check: average the residuals by the metropolitan status of each
+tract's county (from Lab 3A).
+
+```r
+res |>
+  left_join(select(metro, county_geoid, metro_status), by = "county_geoid") |>
+  group_by(metro_status) |>
+  summarise(n = n(), mean_residual = mean(.resid), sd_residual = sd(.resid))
+```
+
+Across all tracts the residuals average exactly zero; that is how least squares
+works. So a group whose mean residual is clearly above zero is a kind of place
+where the model is consistently too low. Is there one?
+
+## The largest errors, as places
+
+List the five largest positive and five largest negative residuals:
+
+```r
+res |>
+  slice_max(.resid, n = 5) |>
+  select(GEOID, tract_name, total_population, score, value, .fitted, .resid,
+         ci_low, ci_high)
+
+res |>
+  slice_min(.resid, n = 5) |>
+  select(GEOID, tract_name, total_population, score, value, .fitted, .resid,
+         ci_low, ci_high)
+```
+
+Choose **at least three** of these tracts (at least one positive and one
+negative) and investigate each as a place:
+
+- **Where is it?** Find it on your residual map. Which county, which city or
+  town, urban or rural? Are its neighbors also red (or blue)?
+- **What are its numbers?** Its population; its rating inputs (the `_pctl`
+  columns in `rating_v01`); how wide its PLACES confidence limits are
+  (`ci_low` to `ci_high`) compared with its residual.
+- **What might the model be missing?** Write down a possibility your team could
+  check, not a conclusion. "The rating has no measure of X, and X might differ
+  here" is a hypothesis. "This tract has more diabetes because of X" is a claim
+  you cannot support from these data.
+
+## Do the errors cluster, and why does it matter?
+
+Write a short answer to each:
+
+1. Do the residuals cluster geographically? Point to specific places on the map.
+2. If they cluster, the residuals of neighboring tracts are not independent.
+   What does that do to the standard error and confidence interval of your slope
+   (recall Lab 3B)?
+3. What **missing process** might explain the pattern: something that varies
+   from place to place, affects the outcome, and is not in the rating? Name one
+   or two candidates. In Lab 4B you will add a predictor to test one of them,
+   and measure the clustering with a statistic (Moran's I).
+
+# Save the model and its outputs
+
+Save everything by code, so the report and Lab 4B can read it:
+
+```r
+saveRDS(m1, "data_processed/model1.rds")
+
+write_csv(coefs, "tables/model1_coefficients.csv")
+
+model1_residuals <- res |>
+  select(GEOID, tract_name, county_geoid, total_population, score, value,
+         .fitted, .resid, .std.resid, .hat, .cooksd) |>
+  mutate(outcome = outcome)
+
+write_csv(model1_residuals, "data_processed/model1_residuals.csv")
+```
+
+A model saved with `saveRDS()` can be loaded later with `readRDS()`, exactly as
+it was. You now have `figures/model1_scatter.png`,
+`figures/model1_diagnostics.png` and `figures/model1_residual_map.png`.
+
+# Start the report
+
+Open `report/model_report.qmd`. Read the worked examples, then fill in **Part
+A** (this lab). Part B is for Lab 4B. Write for a reader who will see your
+model's numbers without seeing your code: they need to know what the model
+describes, how well, and where it fails.
+
+# Reproducibility check
+
+Restart R and run your scripts in order from the top. Your model script must
+rebuild `data_processed/model1.rds`, `data_processed/model1_residuals.csv`,
+`tables/model1_coefficients.csv` and the three figures with no manual steps.
+Render the report. Add a `CHANGELOG.md` line for Lab 4A.
+
+# Where you should be at the end of Lab 4A
+
+**Nothing is turned in after Lab 4A.** Module 4 has one assignment, the **Model
+& Geographic Diagnostics Report**, turned in at the end of Lab 4B. Before Lab 4B
+you should have:
+
+- `07_model1.R` (or your equivalent), running cleanly from a fresh session;
+- `data_processed/model1.rds`, `data_processed/model1_residuals.csv` and
+  `tables/model1_coefficients.csv`;
+- `figures/model1_scatter.png`, `figures/model1_diagnostics.png` and
+  `figures/model1_residual_map.png`;
+- **Part A** of `report/model_report.qmd` drafted and rendering without errors,
+  including your three investigated tracts and at least one candidate missing
+  process.
+
+In Lab 4B you add a few predictors to the model, chosen to test the missing
+processes you named, and ask whether the residual map changes.

@@ -1,0 +1,208 @@
+---
+title: "GEOG 415 — Model & Geographic Diagnostics Report"
+subtitle: "Community Primary Care Priority Rating — Module 4"
+author: "Team: ___"
+date: today
+format:
+  html:
+    toc: true
+    number-sections: true
+  pdf:
+    toc: true
+    number-sections: true
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+<!--
+This is your Module 4 assignment, turned in at the end of Lab 4B.
+  Part A (Lab 4A): a simple regression, its diagnostics, and where it fails.
+  Part B (Lab 4B): a modest multiple regression and a spatial diagnostic.
+
+HOW TO USE THIS TEMPLATE. Sections marked "Worked example" are already written,
+to show the standard expected. They use a DIFFERENT model from yours (stroke
+described by your rating score), computed from your own files, so their numbers
+stay correct. Read them first. Then write every section marked TODO, about YOUR
+model, to the same standard. Do not copy their wording: the reasoning is what
+transfers.
+
+Like your other reports, this one READS what your scripts saved; run them first.
+-->
+
+```{r setup}
+library(tidyverse)
+library(sf)
+library(broom)
+
+ids <- cols(GEOID = col_character(), county_geoid = col_character())
+
+rating_v01       <- read_csv("data_processed/rating_v01.csv", col_types = ids)
+places           <- read_csv("data_raw/tn_places_tract.csv",
+                             col_types = cols(GEOID = col_character()))
+tracts           <- st_read("data_raw/tn_tracts.gpkg", quiet = TRUE)
+m1               <- readRDS("data_processed/model1.rds")
+coefs            <- read_csv("tables/model1_coefficients.csv")
+model1_residuals <- read_csv("data_processed/model1_residuals.csv", col_types = ids)
+
+
+# The worked examples use a different model: stroke described by the rating
+# score. It is fitted here, from your rating, the same way as your Model 1.
+stroke <- places |>
+  filter(measureid == "STROKE") |>
+  select(GEOID, value, ci_low, ci_high) |>
+  inner_join(select(rating_v01, GEOID, tract_name, total_population, score),
+             by = "GEOID") |>
+  filter(!is.na(score))
+ms        <- lm(value ~ score, data = stroke)
+ms_coefs  <- tidy(ms, conf.int = TRUE)
+ms_fit    <- glance(ms)
+ms_res    <- augment(ms, data = stroke)
+ms_pred   <- predict(ms, newdata = tibble(score = c(20, 80)))
+ex        <- slice_max(ms_res, .resid, n = 1)   # largest positive residual
+
+# Words chosen by the numbers, so the text cannot contradict them.
+more_less <- function(x) if (x > 0) "more" else "less"
+```
+
+# Purpose of this report
+
+<!-- TODO: 2–3 sentences, written last. What does this report tell a reader who
+might use Rating v0.1 about how the rating relates to your health outcome, and
+where that description fails? -->
+
+# Part A — Model 1: a simple regression
+
+## The modeling question
+
+**Worked example (stroke).** *Question:* across Tennessee census tracts, how
+does the percentage of adults who have had a stroke (CDC PLACES 2024) differ
+with the Rating v0.1 score? *Response:* stroke prevalence, in percentage points
+of adults. *Predictor:* the rating score, 0 to 100. *What the slope would mean:*
+how many percentage points more (or less) stroke there is, on average, in tracts
+that score one point higher. *What the model is for:* to describe how closely
+the rating tracks one health outcome across the state, and to find the places
+where it does not. *What it is not for:* predicting stroke in a particular
+tract, or saying what would happen to stroke if a tract's circumstances
+changed.
+
+<!-- TODO: your modeling question, with the same parts. Write it before you look
+at your results, and keep it even if the results surprise you. -->
+
+## Data
+
+<!-- TODO: 2–3 sentences. Your outcome (measure, source, year) and predictor;
+how many tracts are in the model; which tracts were left out and why. -->
+
+## Results
+
+```{r model1-coefficients}
+coefs
+glance(m1) |> select(r.squared, sigma, nobs)
+```
+
+![Model 1: outcome against rating score, with the fitted line and a loess curve](../figures/model1_scatter.png)
+
+**Worked example (stroke).** Tracts that score 10 points higher on Rating v0.1
+have, on average, `r round(10 * ms_coefs$estimate[2], 2)` percentage points
+`r more_less(ms_coefs$estimate[2])` adults who have had a stroke (95% CI
+`r round(10 * ms_coefs$conf.low[2], 2)` to `r round(10 * ms_coefs$conf.high[2], 2)`
+per 10 points; p < 0.001). In practical terms, the line describes a typical
+tract scoring 20 as having `r round(ms_pred[1], 1)`% of adults with a stroke
+history, and a typical tract scoring 80 as having `r round(ms_pred[2], 1)`%.
+The intercept, `r round(ms_coefs$estimate[1], 1)`%, is the line's value at a
+score of 0; the lowest score in the data is `r round(min(stroke$score), 1)`, so
+`r if (min(stroke$score) < 5) "it lies at the edge of the data rather than describing a typical tract" else "it is an extrapolation beyond the data"`.
+The score describes `r round(100 * ms_fit$r.squared)`% of the tract-to-tract
+variation in stroke ($R^2$ = `r round(ms_fit$r.squared, 2)`); a typical tract
+lies about `r round(ms_fit$sigma, 1)` points from the line. The interval assumes
+the tracts' residuals are independent of one another; if the residuals cluster
+on a map, that assumption fails and the interval is too narrow.
+
+<!-- TODO: your Model 1 results to the same standard: slope in units (per 10
+points), interval, p-value, in that order; fitted values at two scores; the
+intercept and whether it is an extrapolation; R² and sigma in words. Use inline
+R for every number. -->
+
+## Diagnostics
+
+![Model 1 diagnostic plots](../figures/model1_diagnostics.png)
+
+<!-- TODO: one short paragraph per plot. Name the assumption it checks, say what
+you see, and say what it means for your model (which numbers it affects, and
+how). Then the assumption that has no plot here. -->
+
+## Influential tracts
+
+<!-- TODO: the five tracts with the largest Cook's distance; the slope with and
+without them; what that says about whether a few places drive your result. -->
+
+## The geography of the residuals
+
+```{r residual-map}
+tracts |>
+  select(GEOID) |>
+  left_join(select(model1_residuals, GEOID, .resid), by = "GEOID") |>
+  ggplot() +
+  geom_sf(aes(fill = .resid), color = NA) +
+  scale_fill_gradient2(low = "#2166ac", mid = "grey95", high = "#b2182b",
+                       midpoint = 0, na.value = "grey60",
+                       name = "Residual\n(points)") +
+  theme_void()
+```
+
+**Worked example (one tract, stroke model).** The tract with the largest
+positive residual in the stroke model is `r ex$tract_name` (GEOID `r ex$GEOID`,
+population `r format(ex$total_population, big.mark = ",")`). Its rating score is
+`r round(ex$score, 1)`, for which the line predicts `r round(ex$.fitted, 1)`% of
+adults with a stroke history; PLACES estimates `r ex$value`%, so the model is
+`r round(ex$.resid, 1)` points too low. The line's prediction lies
+`r if (ex$.fitted < ex$ci_low | ex$.fitted > ex$ci_high) "outside" else "inside"`
+the tract's PLACES confidence limits (`r ex$ci_low`% to `r ex$ci_high`%), so
+`r if (ex$.fitted < ex$ci_low | ex$.fitted > ex$ci_high) "uncertainty in the PLACES estimate does not explain the error" else "the error could be explained by uncertainty in the PLACES estimate itself"`.
+What the model is missing here is a question, not a finding. Stroke is more
+common among older adults, and
+`r if ("age65_pct_pctl" %in% names(rating_v01)) "the rating includes the share of residents aged 65 and over only as one input among several" else "the rating does not include the age of the population"`.
+A next step would be to check this tract's share of older adults. We cannot say from these data why this tract has more stroke than its
+score suggests.
+
+<!-- TODO (1): describe the map. Do the residuals cluster? Where is the model
+consistently too low (red) or too high (blue)? Name places. Include your table
+of mean residuals by metro status and say what it shows. -->
+
+<!-- TODO (2): three tracts from your largest positive and negative residuals,
+at least one of each, written up to the standard of the worked example. -->
+
+<!-- TODO (3): if the residuals cluster, what does that mean for the slope's
+confidence interval? Name one or two missing processes that could explain the
+pattern: things that vary from place to place, affect your outcome, and are not
+in the rating. These are what you will test in Part B. -->
+
+## What Model 1 leaves out
+
+<!-- TODO: one paragraph. A model is a simplified description. What does a
+straight line in the rating score leave out about your outcome, and does it
+leave out something that matters for how the rating would be used? -->
+
+# Part B — Model 2 (Lab 4B)
+
+<!-- Completed in Lab 4B. The Lab 4B handout explains each section. -->
+
+# Limitations: what is hidden in these results?
+
+Start this table in Lab 4A and add to it in Lab 4B. The first row is a worked
+example.
+
+| Limitation | Effect on the results | What we did about it |
+|------------|-----------------------|----------------------|
+| The outcome is a CDC model estimate built partly from ACS data, not a measurement | Part of the relationship between the rating and the outcome comes from how CDC built the outcome, so the slope overstates how well the rating tracks health on its own | Stated it here; compared with poverty alone in Module 3 |
+| ___ | ___ | ___ |
+| ___ | ___ | ___ |
+
+# Reproducibility note
+
+<!-- TODO: list your scripts in run order and confirm that a fresh-session rerun
+rebuilds data_processed/model1.rds, data_processed/model1_residuals.csv,
+tables/model1_coefficients.csv, your figures, and this document, with no manual
+steps. -->
