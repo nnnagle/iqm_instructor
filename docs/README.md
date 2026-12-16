@@ -106,5 +106,20 @@ follows these where the documents disagree.
   regression; its Factors are kinds of places, and Lab 4B computes unitary
   (by metro status, by priority) and intersectional (metro status x priority)
   residual summaries for it. Module 4 is turned in after 4B.
-- **The protocol-only AI stage goes in Lab 5A**, not 4B (4B was already full);
-  check against 5A's workload when it is drafted.
+- **Modules 5 and 6 follow the semester map** (not the project plan): 5A =
+  prediction with a held-out test set and geographic error (optional, scaffolded
+  random forest); 5B = freeze and package the project (Module 5 assignment, the
+  Reproducible Model Package); Module 6 = reproduction and fitness for use.
+  **Module 6 is relatively short:** it adds a spatial regression (overriding the
+  project plan's "do not require spatial regression"), and the rest of the time
+  teams audit ("break") another team's package. **MAUP and scale are covered in
+  lecture, not in a lab.**
+- **Lab 5A prediction:** target = the highest-burden 20% of rated tracts on the
+  team's outcome (direction from Lab 3B), matching the rating's top-20% line so
+  the rating's priority flag is the no-model baseline. One 70/30 random split
+  (seed 415); logistic regression with the Model 2 predictors; metrics are the
+  four counts plus accuracy, sensitivity, specificity and precision, at 0.5 and
+  at a "flag the top 20%" threshold; errors by metro status and on a map.
+- **The protocol-only AI stage is in Lab 5A:** students write the whole prompt
+  and their own tests for `my_classification_metrics()` (Entry 3 of the AI log),
+  against the reference `classification_metrics()` in `R/prediction_tools.R`.

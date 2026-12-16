@@ -1,0 +1,472 @@
+---
+title: "GEOG 415 — Lab 5A"
+subtitle: "Prediction, held-out evaluation, and geographic error"
+format:
+  pdf:
+    toc: true
+    number-sections: true
+    geometry: margin=1in
+  html:
+    toc: true
+    number-sections: true
+execute:
+  eval: false
+  echo: true
+---
+
+# Where this lab fits
+
+Module 5 asks: **what question is this model answering?**
+
+Your Module 4 models *described* how your outcome differs across tracts: how
+much, on average, it changes with the rating score, holding other things fixed.
+That is an **explanatory** question, about relationships.
+
+This lab asks a **predictive** question instead: *given what we know about a
+tract, can we tell whether it is one of the highest-burden tracts in Tennessee?*
+A predictive model is judged by one thing: how often its predictions are right
+for tracts it has **not seen**. Its coefficients matter much less.
+
+The two questions need different evidence. A model can describe a relationship
+well and predict poorly, or predict well for reasons that explain nothing.
+
+Three rules for the whole lab:
+
+- **Judge a prediction on data the model never saw.** A model always looks good
+  on the data it was fitted to.
+- **Compare with a simple baseline.** A prediction is only useful if it beats
+  something simpler, such as the rating's own top-20% list.
+- **Every error is a place.** A false positive is a tract that gets resources it
+  did not need; a false negative is a tract that is missed. Find out where they
+  are.
+
+## Discuss first (before any code)
+
+With your team, write one sentence each:
+
+1. A model is 80% accurate at picking out the highest-burden 20% of tracts.
+   Is that good? (Hint: how accurate is a "model" that says *no* tract is
+   high-burden?)
+2. A program will send outreach workers to the tracts a model flags. Which costs
+   more: a false positive or a false negative? Who bears each cost?
+
+# Add this week's files to your project
+
+Same drag-in workflow as before. This week's `project_files.zip` contains:
+
+- `R/prediction_tools.R` — the **reference** function `classification_metrics()`,
+  which compares yes/no predictions with what happened. You will write your own
+  version with AI and test it against this one.
+- `report/prediction_report.qmd` — a short report on your prediction results.
+  In Lab 5B it becomes part of your Module 5 package.
+
+This lab uses no new data. Do the work in a new numbered script, e.g.
+`09_prediction.R`.
+
+# Set up
+
+```r
+library(tidyverse)
+library(sf)
+library(broom)
+
+source("R/prediction_tools.R")
+
+ids <- cols(GEOID = col_character(), county_geoid = col_character())
+
+rating_v01 <- read_csv("data_processed/rating_v01.csv", col_types = ids)
+places     <- read_csv("data_raw/tn_places_tract.csv",
+                       col_types = cols(GEOID = col_character()))
+d          <- read_csv("data_raw/tn_tract_analysis.csv", col_types = ids)
+metro      <- read_csv("data_raw/tn_county_metro.csv",
+                       col_types = cols(county_geoid = col_character()))
+tracts     <- st_read("data_raw/tn_tracts.gpkg")
+```
+
+Build the same table as in Lab 4B, with your outcome, the score, your Model 2
+predictors and the rating's priority flag:
+
+```r
+outcome <- "DIABETES"   # EXAMPLE ONLY: YOUR team's outcome
+
+land <- tracts |>
+  st_drop_geometry() |>
+  select(GEOID, land_area_m2)
+
+dat <- places |>
+  filter(measureid == outcome) |>
+  select(GEOID, value) |>
+  inner_join(select(rating_v01, GEOID, tract_name, county_geoid,
+                    total_population, score, priority),
+             by = "GEOID") |>
+  filter(!is.na(score)) |>
+  left_join(select(d, GEOID, age65_pct), by = "GEOID") |>
+  left_join(land, by = "GEOID") |>
+  left_join(select(metro, county_geoid, metro_status), by = "county_geoid") |>
+  mutate(log_density = log10(total_population / (land_area_m2 / 1e6)))
+```
+
+# Define what to predict
+
+The target is a yes/no question: **is this tract among the highest-burden 20%
+of rated tracts on your outcome?** Twenty percent matches the rating's own
+priority line, so you can compare the model with the rating directly.
+
+"Highest burden" depends on the direction of your outcome. For the four health
+conditions, higher is worse: the target is the top 20% of values. For `CHECKUP`,
+your team decided in Lab 3B which direction signals need; if fewer checkups
+signal need, the target is the *bottom* 20%.
+
+```r
+cutoff <- quantile(dat$value, 0.8)   # EXAMPLE: top 20% (higher = worse)
+# cutoff <- quantile(dat$value, 0.2) # for "bottom 20%"; then use value <= cutoff
+
+dat <- dat |> mutate(high = value >= cutoff)
+
+cutoff
+count(dat, high)
+```
+
+Record the cutoff and the direction in your report: they define what the model
+is predicting.
+
+# Split the data: training and test sets
+
+If you fit a model and judge it on the same tracts, it is graded on questions it
+has already seen the answers to. Instead, set aside a **test set** that the model
+never sees while it is being fitted:
+
+- the **training set** (70% of tracts) is used to fit the model;
+- the **test set** (the other 30%) is used only to judge its predictions.
+
+```r
+set.seed(415)   # fixed seed: the same random split every time you run it
+train <- slice_sample(dat, prop = 0.7)
+test  <- anti_join(dat, train, by = "GEOID")
+
+c(train = nrow(train), test = nrow(test))
+c(train = mean(train$high), test = mean(test$high))   # share high in each
+```
+
+Both sets should have about 20% high-burden tracts. Never change the seed to get
+a split you like better: that quietly lets the test set influence the model.
+
+# Fit a logistic regression
+
+`lm()` predicts a number. For a yes/no target we use **logistic regression**,
+fitted with `glm(..., family = binomial)`. It predicts a **probability**
+between 0 and 1 that each tract is high-burden. Use your Model 2 predictors, and
+fit on the **training set only**:
+
+```r
+logit <- glm(high ~ score + age65_pct + log_density,   # EXAMPLE: YOUR Model 2 predictors
+             family = binomial, data = train)
+
+tidy(logit, conf.int = TRUE)
+```
+
+Logistic coefficients are on the scale of **log-odds**, which is hard to read.
+Two things you can read directly: the **sign** (a positive coefficient means
+higher values of that predictor go with a higher probability of being
+high-burden, holding the others fixed), and `exp(coefficient)`, an **odds
+ratio**: how many times the odds of being high-burden are multiplied for each
+one-unit increase.
+
+```r
+exp(coef(logit))
+```
+
+In this lab the coefficients are not the point; the predictions are.
+
+## Predicted probabilities for the test set
+
+```r
+test <- test |>
+  mutate(prob = predict(logit, newdata = test, type = "response"))
+
+ggplot(test, aes(x = prob, fill = high)) +
+  geom_histogram(bins = 30, position = "identity", alpha = 0.6) +
+  labs(x = "Predicted probability of being high-burden",
+       fill = "Actually high-burden") +
+  theme_minimal()
+```
+
+`type = "response"` asks for probabilities. A good model gives the truly
+high-burden tracts (one color) high probabilities and the others low ones. How
+much do the two colors overlap?
+
+# Write a function with AI: classification metrics
+
+To judge yes/no predictions you will count four kinds of result and compute a
+few rates from them. You will write that function with AI. This time you get
+**only the protocol** (the five steps in `metadata/ai_use_log.md`: specify,
+prompt, read, test, log) and the function's required behavior. You write the
+specification, the whole prompt, and your own test cases.
+
+**Required behavior.** Name it `my_classification_metrics()`, and save it in
+`R/my_classification_metrics.R`. It must:
+
+- take `observed` (TRUE/FALSE), `prob` (predicted probabilities, 0 to 1, same
+  order) and `threshold` (default 0.5);
+- count a tract as **predicted** high-burden if `prob >= threshold`;
+- leave out any pair where `observed` or `prob` is missing;
+- return a one-row table with columns `n`, `tp`, `fp`, `fn`, `tn`, `accuracy`,
+  `sensitivity`, `specificity`, `precision` (defined below);
+- give `NA` (not `NaN`) for any rate whose denominator is 0.
+
+The four counts and four rates:
+
+| Name | Meaning | Formula |
+|------|---------|---------|
+| `tp` | **True positive**: predicted high, was high | |
+| `fp` | **False positive**: predicted high, was not | |
+| `fn` | **False negative**: predicted not high, was high | |
+| `tn` | **True negative**: predicted not high, was not | |
+| `accuracy` | Share of all predictions that are right | (tp + tn) / n |
+| `sensitivity` | Share of the truly high tracts the model finds | tp / (tp + fn) |
+| `specificity` | Share of the other tracts it correctly leaves out | tn / (tn + fp) |
+| `precision` | Share of the flagged tracts that really are high | tp / (tp + fp) |
+
+**Your tests** (step 4 of the protocol) must include, at least:
+
+1. the example in your prompt, worked out by hand;
+2. a case with a missing value in `observed` and one in `prob`;
+3. a case where a probability equals the threshold exactly;
+4. a case where no tract is predicted high (so precision has a zero
+   denominator);
+5. the real test set, compared with the reference function:
+
+```r
+source("R/my_classification_metrics.R")
+
+mine <- my_classification_metrics(test$high, test$prob, threshold = 0.5)
+ref  <- classification_metrics(test$high, test$prob, threshold = 0.5)
+mine
+ref
+all.equal(as.data.frame(mine), as.data.frame(ref))
+```
+
+For your small cases, compare the printouts of both functions by eye as well:
+`all.equal()` treats `NA` and `NaN` as equal, so it will not catch that mistake.
+
+Record **Entry 3** in `metadata/ai_use_log.md`: the tool, your specification,
+your full prompt, what came back, your test cases and their results, and what
+you changed. If your function cannot be made to pass, use
+`classification_metrics()` for the rest of the lab and say so in the entry. The
+rest of this handout uses `classification_metrics()`; use yours if it passes.
+
+# How good are the predictions?
+
+## At a threshold of 0.5
+
+```r
+classification_metrics(test$high, test$prob, threshold = 0.5)
+```
+
+Before reading the accuracy, compute the accuracy of the laziest possible
+prediction, "no tract is high-burden":
+
+```r
+mean(!test$high)   # accuracy of predicting "not high" for every tract
+```
+
+About 80% of tracts are not high-burden, so that useless prediction is about 80%
+accurate. **Accuracy hides the errors that matter** when one outcome is rare.
+Sensitivity and precision tell you more: how many of the high-burden tracts were
+found, and how many of the flagged tracts deserved it.
+
+## Flag the same number of tracts as the rating
+
+A threshold of 0.5 is a convention, not a decision. A program that can serve 20%
+of tracts would flag the 20% with the highest predicted probabilities. The rating
+already does that with its own top-20% list, so compare the two on the same test
+tracts:
+
+```r
+threshold_20 <- quantile(test$prob, 0.8)   # flags the top 20% of the test set
+
+performance <- bind_rows(
+  `Logistic, threshold 0.5`  = classification_metrics(test$high, test$prob, 0.5),
+  `Logistic, top 20%`        = classification_metrics(test$high, test$prob, threshold_20),
+  `Rating v0.1 priority`     = classification_metrics(test$high, as.numeric(test$priority), 1),
+  .id = "method"
+)
+
+performance
+```
+
+(The last row turns the rating's TRUE/FALSE priority flag into 1/0, so a
+threshold of 1 flags exactly the priority tracts.)
+
+Answer, in writing:
+
+1. Which threshold finds more of the high-burden tracts? What does it cost in
+   false positives? Which would you choose for the outreach program in "Discuss
+   first", and why?
+2. Does the logistic model predict the high-burden tracts better than the rating
+   alone? By how much, in tracts found? Remember that the model uses the score
+   *plus* your other predictors.
+3. If the model does better, which of its predictors is doing the work? If it
+   does no better, what does that tell you about the rating?
+
+# Where are the errors?
+
+## By kind of place
+
+Label each test tract by its result at your chosen threshold (the example uses
+the top-20% rule):
+
+```r
+test <- test |>
+  mutate(predicted = prob >= threshold_20,
+         result = case_when(predicted & high   ~ "True positive",
+                            predicted & !high  ~ "False positive",
+                            !predicted & high  ~ "False negative",
+                            !predicted & !high ~ "True negative"))
+
+count(test, metro_status, result) |>
+  pivot_wider(names_from = result, values_from = n, values_fill = 0)
+```
+
+Are false negatives (missed high-burden tracts) concentrated in one kind of
+place? False positives? Which places would a program that followed this model
+serve well, and which would it miss?
+
+## On the map
+
+Map the test tracts by result. Training tracts are shown in light grey: the
+model has already seen them, so they say nothing about how it predicts.
+
+```r
+tracts |>
+  select(GEOID) |>
+  left_join(select(test, GEOID, result), by = "GEOID") |>
+  mutate(result = replace_na(result, "Training tract (not evaluated)")) |>
+  ggplot() +
+  geom_sf(aes(fill = result), color = NA) +
+  scale_fill_manual(values = c("True positive"  = "#b2182b",
+                               "False negative" = "#ef8a62",
+                               "False positive" = "#67a9cf",
+                               "True negative"  = "grey80",
+                               "Training tract (not evaluated)" = "grey95"),
+                    breaks = c("True positive", "False negative", "False positive",
+                               "True negative", "Training tract (not evaluated)")) +
+  labs(fill = NULL, title = paste("Test-set predictions:", outcome)) +
+  theme_void()
+
+ggsave("figures/test_errors_map.png", width = 9, height = 5, dpi = 300, bg = "white")
+```
+
+And map the model's predicted probability for **every** tract, the "risk map" a
+user would see:
+
+```r
+dat <- dat |>
+  mutate(prob = predict(logit, newdata = dat, type = "response"))
+
+tracts |>
+  select(GEOID) |>
+  left_join(select(dat, GEOID, prob), by = "GEOID") |>
+  ggplot() +
+  geom_sf(aes(fill = prob), color = NA) +
+  scale_fill_distiller(palette = "Reds", direction = 1, limits = c(0, 1),
+                       na.value = "grey60", name = "Predicted\nprobability") +
+  theme_void()
+
+ggsave("figures/predicted_probability_map.png", width = 9, height = 5, dpi = 300,
+       bg = "white")
+```
+
+Seventy percent of the tracts on this map were used to fit the model. Why does
+that matter if someone reads the map as a measure of how well the model works?
+
+# Optional: one random forest
+
+A **random forest** is a widely used predictive method. It builds hundreds of
+decision trees, each on a random sample of the training tracts, and averages
+their votes. It can capture curves and interactions that logistic regression
+cannot, but it has no coefficients to read. Try it with the same predictors and
+the same split, and compare. (Install the package once: `install.packages("randomForest")`.)
+
+```r
+library(randomForest)
+
+set.seed(415)
+forest <- randomForest(factor(high) ~ score + age65_pct + log_density,   # same predictors
+                       data = train, ntree = 500)
+
+test <- test |>
+  mutate(prob_forest = predict(forest, newdata = test, type = "prob")[, "TRUE"])
+
+bind_rows(
+  `Logistic, top 20%` = classification_metrics(test$high, test$prob, threshold_20),
+  `Forest, top 20%`   = classification_metrics(test$high, test$prob_forest,
+                                               quantile(test$prob_forest, 0.8)),
+  .id = "method"
+)
+
+importance(forest)   # which predictors the forest relied on most
+```
+
+Does the forest predict better? If it does, is the gain worth losing the
+coefficients you can explain to a reader? If it does not, why might a more
+flexible method fail to help here?
+
+# Explanation or prediction?
+
+Write a short answer to each. They go in your report.
+
+1. In Module 4 you explained the outcome; here you predicted it. Name one thing
+   the Module 4 model can tell a reader that this model cannot, and one thing
+   this model can tell a reader that the Module 4 model cannot.
+2. If a predictor improved the predictions (age, say), does that mean it
+   *causes* the outcome? Why not?
+3. Would better predictions change what your model can appropriately be used
+   for? Use your answers about false positives and false negatives.
+
+# Save the predictions and the performance table
+
+```r
+saveRDS(logit, "data_processed/logit_v1.rds")
+
+prediction_v1 <- dat |>
+  mutate(set = if_else(GEOID %in% test$GEOID, "test", "train")) |>
+  select(GEOID, tract_name, county_geoid, metro_status, score, priority,
+         value, high, prob, set) |>
+  left_join(select(test, GEOID, result), by = "GEOID")
+
+write_csv(prediction_v1, "data_processed/prediction_v1.csv")
+write_csv(performance, "tables/performance_test.csv")
+```
+
+If you fitted the forest, add its row to `performance` before saving.
+
+# Write the report
+
+Open `report/prediction_report.qmd`. Read the worked example, then fill in each
+section. In Lab 5B it becomes part of your Module 5 package.
+
+# Reproducibility check
+
+Restart R and run your scripts in order from the top. Your prediction script must
+rebuild `data_processed/logit_v1.rds`, `data_processed/prediction_v1.csv`,
+`tables/performance_test.csv` and the two maps with no manual steps, and give the
+same split every time (fixed seed). Render the report. Add a `CHANGELOG.md` line
+for Lab 5A.
+
+# Where you should be at the end of Lab 5A
+
+**Nothing is turned in after Lab 5A.** Module 5 has one assignment, the
+**Reproducible Model Package**, turned in at the end of Lab 5B. Before Lab 5B you
+should have:
+
+- `09_prediction.R` (or your equivalent), running cleanly from a fresh session;
+- `R/my_classification_metrics.R` and Entry 3 of `metadata/ai_use_log.md`;
+- `data_processed/logit_v1.rds`, `data_processed/prediction_v1.csv` and
+  `tables/performance_test.csv`;
+- `figures/test_errors_map.png` and `figures/predicted_probability_map.png`;
+- `report/prediction_report.qmd` drafted and rendering without errors.
+
+In Lab 5B you freeze the version of your rating and models that you are prepared
+to defend, and package the whole project so that another team can run it
+without your help.

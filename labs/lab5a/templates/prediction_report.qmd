@@ -1,0 +1,141 @@
+---
+title: "GEOG 415 — Prediction Report"
+subtitle: "Community Primary Care Priority Rating — Module 5"
+author: "Team: ___"
+date: today
+format:
+  html:
+    toc: true
+    number-sections: true
+  pdf:
+    toc: true
+    number-sections: true
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+<!--
+Written in Lab 5A; part of your Module 5 package in Lab 5B.
+
+The section marked "Worked example" is already written, to show the standard
+expected. Its numbers come from YOUR saved files. Write every TODO section to
+the same standard. Like your other reports, this one READS what your scripts
+saved; run them first.
+-->
+
+```{r setup}
+library(tidyverse)
+library(sf)
+
+ids <- cols(GEOID = col_character(), county_geoid = col_character())
+
+prediction_v1 <- read_csv("data_processed/prediction_v1.csv", col_types = ids)
+performance   <- read_csv("tables/performance_test.csv")
+logit         <- readRDS("data_processed/logit_v1.rds")
+
+test <- filter(prediction_v1, set == "test")
+
+# Numbers used by the worked example.
+share_high <- mean(test$high)
+lazy_acc   <- mean(!test$high)        # accuracy of "no tract is high-burden"
+row_05     <- filter(performance, method == "Logistic, threshold 0.5")
+```
+
+# The prediction question
+
+<!-- TODO: 2–3 sentences. What does the model predict, for whom, and what
+decision could the prediction inform? How is this a different question from
+the one your Module 4 models answered? -->
+
+# Target and data
+
+<!-- TODO: the outcome, its direction, and the cutoff that defines a
+"high-burden" tract (with its value); how many tracts are high-burden; the
+70/30 split, its seed, and the share of high-burden tracts in each set. -->
+
+# The model
+
+```{r logit-coefficients}
+broom::tidy(logit, conf.int = TRUE)
+```
+
+<!-- TODO: the predictors and why (from Module 4); the sign of each coefficient
+in words. Keep it short: in this report the predictions matter more than the
+coefficients. -->
+
+# How good are the predictions?
+
+```{r performance}
+performance
+```
+
+**Worked example (the accuracy trap).** In the test set,
+`r round(100 * share_high)`% of tracts are high-burden. A "model" that calls
+every tract *not* high-burden would therefore be right
+`r round(100 * lazy_acc)`% of the time, while finding none of the tracts that
+matter. Our logistic model at a threshold of 0.5 is
+`r round(100 * row_05$accuracy)`% accurate, which is
+`r if (row_05$accuracy > lazy_acc) paste(round(100 * (row_05$accuracy - lazy_acc)), "percentage points better than doing nothing") else "no better than doing nothing"`.
+Accuracy alone would make that sound impressive. The more useful numbers are
+its sensitivity, `r round(100 * row_05$sensitivity)`% (the share of
+high-burden tracts it finds), and its precision,
+`r round(100 * row_05$precision)`% (the share of flagged tracts that really are
+high-burden): it misses `r row_05$fn` of the `r row_05$tp + row_05$fn`
+high-burden test tracts.
+
+<!-- TODO (1): the two thresholds compared: what the top-20% rule gains and what
+it costs, in tracts. Which threshold you would use for the decision in your
+prediction question, and why. -->
+
+<!-- TODO (2): the model against the rating's own priority list, on the same
+test tracts. Does the model do better? By how many tracts found? Which
+predictors are doing the work? What does the comparison say about the rating? -->
+
+# Where are the errors?
+
+![Test-set predictions by result](../figures/test_errors_map.png)
+
+```{r errors-by-place}
+test |>
+  count(metro_status, result) |>
+  pivot_wider(names_from = result, values_from = n, values_fill = 0)
+```
+
+<!-- TODO: where false negatives and false positives fall, by kind of place and
+on the map, naming places. Who would a program following this model serve
+well, and whom would it miss? Who bears the cost of each kind of error? -->
+
+![Predicted probability for every tract](../figures/predicted_probability_map.png)
+
+<!-- TODO: one or two sentences on how a reader should (and should not) read
+the predicted-probability map, given that most of its tracts were used to fit
+the model. -->
+
+# Optional: the random forest
+
+<!-- TODO if you fitted it: its performance against the logistic model, which
+predictors it relied on, and whether any gain is worth losing interpretable
+coefficients. Delete this section if you did not fit it. -->
+
+# Explanation or prediction?
+
+<!-- TODO: your answers to the three questions in the handout: what each model
+can tell a reader that the other cannot; why a useful predictor need not be a
+cause; whether better predictions would change what the model may be used
+for. -->
+
+# Limitations
+
+| Limitation | Effect on the predictions | What we did about it |
+|------------|---------------------------|----------------------|
+| One random split of about 500 test tracts | Performance numbers would differ somewhat with another split; small differences between methods may be chance | Fixed the seed so results are reproducible; compared methods on the same test tracts |
+| ___ | ___ | ___ |
+| ___ | ___ | ___ |
+
+# Use of AI
+
+<!-- TODO: one or two sentences: which function you wrote with AI
+(my_classification_metrics()), whether it passed your tests and matched the
+reference, and where the full record is (metadata/ai_use_log.md, Entry 3). -->
