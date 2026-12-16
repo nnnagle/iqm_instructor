@@ -1,0 +1,369 @@
+---
+title: "GEOG 415 — Lab 3B SOLUTION / TA answer key"
+subtitle: "Compare the rating with external evidence"
+format:
+  html:
+    toc: true
+execute:
+  eval: false     # set TRUE inside a project that has the Lab 2A, 2B and 3B files
+  echo: true
+---
+
+<!--
+INSTRUCTOR / TA ONLY — not distributed to students.
+
+Reference run for Lab 3B, following the handout section by section. Run it from
+inside a student-shaped project that has data_raw/tn_tract_analysis.csv,
+data_raw/tn_places_tract.csv, R/score_tracts.R and R/evidence_tools.R (the
+Labs 2A, 2B and 3B packages). It rebuilds the example Rating v0.1 itself, so it
+does not depend on a team's saved files, and it writes nothing to the project.
+
+Teams choose their OWN indicators, missing-data rule and outcome, so their
+numbers will differ. This key uses the handout's example rating (the Lab 2B
+example set, max_missing = 0) and runs the comparison for ALL FIVE outcomes on
+the short list, so a TA can check any team's choice. The last section lists the
+numbers this run produced.
+-->
+
+```{r setup}
+library(tidyverse)
+
+source("R/score_tracts.R")
+source("R/evidence_tools.R")
+
+ids <- cols(GEOID = col_character(), county_geoid = col_character())
+
+d      <- read_csv("data_raw/tn_tract_analysis.csv", col_types = ids)
+places <- read_csv("data_raw/tn_places_tract.csv",
+                   col_types = cols(GEOID = col_character()))
+
+all5        <- c("poverty_rate", "novehicle_rate", "uninsured_pct", "age65_pct", "disability_pct")
+kept        <- c("poverty_rate", "novehicle_rate", "uninsured_pct", "disability_pct")
+max_missing <- 0
+
+short_list <- c("GHLTH", "DIABETES", "BPHIGH", "COPD", "CHECKUP")
+```
+
+## Rebuild the example Rating v0.1 (as in Lab 2B)
+
+```{r rating-v01}
+pct <- d |>
+  select(GEOID, all_of(all5)) |>
+  mutate(across(all_of(all5), ~ 100 * percent_rank(.x)))
+
+w_v01 <- setNames(rep(1, length(kept)), kept)
+
+rating_v01 <- pct |>
+  select(GEOID, all_of(kept)) |>
+  rename_with(~ paste0(.x, "_pctl"), all_of(kept)) |>
+  left_join(score_tracts(pct, w_v01, max_missing = max_missing), by = "GEOID") |>
+  left_join(select(d, GEOID, tract_name, county_geoid, total_population), by = "GEOID")
+
+count(rating_v01, priority)
+```
+
+## Discuss first: what to look for
+
+1. **Does a higher rate show the rating measures need for primary care?** No.
+   Good answers name at least one other route to the same result: both the
+   rating and the outcome follow poverty (or age, or rurality); the outcome data
+   were partly built from the same inputs; the condition is higher for reasons
+   primary care would not change. Strong answers say what *would* count as
+   better evidence, for example an outcome closer to primary care itself.
+2. **"Significant" vs. "about 3 points (CI 2.5 to 3.5)".** The second, because
+   it says how big the difference is and how precisely it is known; the first
+   says only that chance is an unlikely explanation. Credit answers that note
+   the interval also implies the significance (it excludes 0).
+
+## The PLACES file
+
+```{r places-check}
+n_distinct(places$GEOID)        # tracts in the PLACES file
+n_distinct(places$measureid)    # measures
+
+places |>
+  distinct(measureid, category, overlaps_input) |>
+  count(overlaps_input)          # 10 overlap, 30 eligible
+
+# Rated tracts with no PLACES value
+rating_v01 |>
+  filter(!is.na(score)) |>
+  anti_join(distinct(places, GEOID), by = "GEOID") |>
+  select(GEOID, tract_name, total_population)
+```
+
+Two rated tracts have no PLACES value in the example rating, both with fewer
+than ten residents. They are the two tracts with the widest rank intervals in
+the Lab 3A key. A team whose missing-data rule left them unrated will find none.
+Credit a brief that names them and says they were left out.
+
+## One outcome in full (the handout's example, DIABETES)
+
+This repeats the handout's code, so a TA can compare a team's output line by
+line.
+
+```{r one-outcome}
+outcome <- "DIABETES"
+
+ev <- places |>
+  filter(measureid == outcome) |>
+  select(GEOID, value, ci_low, ci_high) |>
+  inner_join(select(rating_v01, GEOID, tract_name, score, quintile, priority),
+             by = "GEOID") |>
+  filter(!is.na(score))
+
+count(ev, priority)
+
+pri   <- ev |> filter(priority)  |> pull(value)
+other <- ev |> filter(!priority) |> pull(value)
+
+difference <- mean(pri) - mean(other)
+se <- sqrt(var(pri) / length(pri) + var(other) / length(other))
+c(difference = difference, se = se,
+  lo = difference - 1.96 * se, hi = difference + 1.96 * se)
+
+tt <- t.test(pri, other)
+tt$conf.int     # should match the hand interval to about two decimals
+tt$p.value
+```
+
+Common mistakes to watch for:
+
+- **Sign reversed.** `t.test(other, pri)` gives a negative difference and a
+  negative interval. The handout asks for `pri` first; check that the brief's
+  sign matches its sentence.
+- **Formula interface.** `t.test(value ~ priority, data = ev)` is correct but
+  orders the groups FALSE then TRUE, so its difference is other minus priority.
+  Accept it if the team states the direction correctly.
+- **Using the whole-sample SD in place of the group SDs** in the hand SE. The
+  result is close but does not match `t.test()`; ask them to find the
+  difference.
+- **Reporting `p-value < 2.2e-16` as "p = 0".** It is the smallest value R prints
+  by default, not zero. "p < 0.001" is the right way to report it.
+
+## All five short-list outcomes
+
+The same comparison for every outcome a team could choose. `test_all_measures()`
+already contains the t-test results; the rest is the handout's code repeated in
+`group_by()` form.
+
+```{r short-list}
+ev_all <- places |>
+  filter(measureid %in% short_list) |>
+  select(GEOID, measureid, value) |>
+  inner_join(select(rating_v01, GEOID, score, quintile, priority), by = "GEOID") |>
+  filter(!is.na(score)) |>
+  left_join(select(d, GEOID, poverty_rate), by = "GEOID")
+
+all_tests <- test_all_measures(places, rating_v01)
+
+# Effect size, interval and p-value
+short_tests <- all_tests |>
+  filter(measureid %in% short_list) |>
+  select(measureid, mean_priority, mean_other, difference, ci_low, ci_high, p_value)
+short_tests
+
+# Spearman: the rating score vs. poverty alone
+ev_all |>
+  group_by(measureid) |>
+  summarise(rho_score   = cor(score, value, method = "spearman"),
+            rho_poverty = cor(poverty_rate, value, method = "spearman",
+                              use = "complete.obs"))
+
+# Median by quintile
+ev_all |>
+  group_by(measureid, quintile) |>
+  summarise(median = median(value), .groups = "drop") |>
+  pivot_wider(names_from = quintile, values_from = median, names_prefix = "q")
+
+# Power: the detectable difference (80% power), as in the handout
+ev_all |>
+  group_by(measureid) |>
+  summarise(n_small = min(sum(priority), sum(!priority)),
+            sd_big  = max(sd(value[priority]), sd(value[!priority]))) |>
+  mutate(detectable_80 = sd_big * power.t.test(n = n_small[1], sd = 1, power = 0.8)$delta,
+         detectable_n_over_10 = sd_big * power.t.test(n = n_small[1] / 10, sd = 1,
+                                                      power = 0.8)$delta)
+```
+
+The detectable difference is proportional to the SD, so the key computes it once
+for SD = 1 and multiplies. A team's single `power.t.test(n, sd, power)` call
+gives the same number for its outcome.
+
+What a TA should expect, outcome by outcome (example rating; teams' numbers
+differ but the pattern should not):
+
+- **GHLTH, DIABETES, BPHIGH, COPD.** Large positive differences, medians rising
+  in every quintile, Spearman with the score above 0.5, and poverty alone
+  close behind. The strong brief says the agreement is real but partly built in.
+- **CHECKUP.** The interesting one. The difference is about one percentage point
+  and significant, but the Spearman correlation with the score is close to zero,
+  and the quintile medians barely move. This is the clearest case in the lab of
+  "significant but small": the test detects a difference too small to matter.
+  Either expected direction is acceptable if it was argued before the result;
+  a team that expected fewer checkups should report the opposite result honestly
+  rather than rewriting its expectation.
+
+## Can we trust the interval? Model answers
+
+- **Independence.** Neighboring tracts are alike, and PLACES values are
+  predictions from one model. Positive dependence among observations reduces the
+  effective sample size, so the t-test's interval is too narrow and its p-value
+  too small (Clifford, Richardson & Hémon, 1989, *Biometrics* 45:123–134, show
+  this for spatially autocorrelated data and give a correction). The lab does
+  not measure the size of the effect; a brief should say so rather than invent a
+  number. Module 4 returns to spatial clustering in residuals.
+- **PLACES values treated as exact.** The brief should connect this to Lab 3A:
+  the outcome has its own uncertainty (`ci_low`, `ci_high`) that the test leaves
+  out. Credit teams that do not call those limits 95% intervals: the dataset
+  documentation does not state their level.
+- **What is the "population"?** No single right answer; the handout says so.
+  Credit any answer that sees the problem: the tracts are all of Tennessee, not a
+  random sample, so the p-value cannot mean "if we drew another sample of
+  tracts". Defensible answers include treating the observed values as one
+  outcome of a process that could have turned out differently, or treating the
+  test as a yardstick for how large the difference is relative to the
+  tract-to-tract spread. Weak answers do not notice the problem.
+- **Normality** is not on the handout's list and need not be. With hundreds of
+  tracts per group, the t-test's interval does not depend much on the shape of
+  the distribution. Do not penalize teams that raise it.
+
+## Power: model answers
+
+- With the example rating the detectable difference at 80% power is 0.6 to 1.5
+  percentage points across the short list, a small fraction of the observed
+  differences for the four health conditions. For CHECKUP the observed
+  difference (1.1) is less than twice the detectable size (0.65). A good answer: the comparison is so
+  sensitive that anything that tracks poverty will come out significant, so
+  significance says almost nothing about whether the rating is valid.
+- Under the what-if of a tenth as many independent tracts, the detectable
+  difference is about three times as large (it scales with one over the square
+  root of n).
+  The four health conditions would still be detected; CHECKUP's difference
+  would not. Credit answers that keep the what-if labeled as a what-if.
+- **"Not significant" would mean:** the data are consistent with no difference,
+  *and also* with any difference up to about the detectable size. It does not
+  show the groups are the same. Strong answers say this.
+
+## Multiple comparisons: model answers
+
+```{r multiple}
+n_tests <- nrow(all_tests)
+bonferroni_level <- 0.05 / n_tests
+
+all_tests <- all_tests |>
+  mutate(sig_05 = p_value < 0.05,
+         sig_bonferroni = p_value < bonferroni_level)
+
+c(n_tests = n_tests, sig_05 = sum(all_tests$sig_05),
+  sig_bonferroni = sum(all_tests$sig_bonferroni), level = bonferroni_level)
+
+# Which lose significance after the adjustment?
+all_tests |>
+  filter(sig_05, !sig_bonferroni) |>
+  select(measureid, difference, ci_low, ci_high, p_value)
+
+# Which are LOWER in priority tracts?
+all_tests |>
+  filter(difference < 0) |>
+  select(measureid, measure, difference)
+```
+
+1. **Before and after.** Example rating: 30 of 30 significant at 0.05, 28 after
+   Bonferroni. The two that drop are small differences (well under one
+   percentage point for DEPRESSION, under one for HIGHCHOL). Expect teams to
+   notice that the measures that drop are the ones with the smallest effects.
+2. **What "nearly everything is significant" means.** Significance cannot
+   separate a useful rating from any index correlated with poverty. Strong
+   answers tie this to the power result and to the circularity of PLACES.
+3. **Direction.** The measures lower in priority tracts include preventive
+   services (dental visits, colorectal and cholesterol screening, mammography),
+   where lower is worse, so these agree with the rating's direction; and binge
+   drinking and cancer, where the direction is the reverse of the health
+   conditions. Accept any reasoned explanation for the last two; this key does
+   not take a position, and a team should not state a cause as fact. Penalize
+   a brief that reads "lower dental visits" as "better dental health".
+4. **Choosing after seeing.** Picking the largest of 30 differences after the
+   fact makes a small p-value much more likely by chance alone, so a p-value
+   computed as if the outcome had been chosen in advance overstates the
+   evidence. That is why the handout requires the choice and expected direction
+   first.
+
+## Brief: what Part B should contain
+
+- **The external measure:** outcome, source (CDC PLACES 2024 release, BRFSS
+  year), what it measures (percentage of adults, model-based), why it checks
+  need for primary care, the expected direction written *before* the result,
+  why it is not an `overlaps_input` measure, and the excluded tracts.
+- **Comparison:** quintile figure; difference in percentage points, then 95% CI,
+  then p-value, in that order; plain-language meaning; detectable difference;
+  the two Spearman correlations; the Bonferroni count. Numbers from inline R.
+- **Supports / cannot establish:** a modest supported claim; at least three
+  "cannot establish" points drawn from: model-based outcome built partly from
+  ACS poverty; poverty alone does nearly as well; dependence among tracts;
+  different years; group averages say nothing about any single tract; no causal
+  claim about what primary care would change; CDC's caution against program
+  evaluation.
+- **Limitations table:** at least two new rows from Lab 3B, each with an effect
+  and a response.
+- **Purpose** and **reproducibility note** written.
+
+Model limitation rows (do not give these to students; use them to judge):
+
+| Limitation | Effect on the rating | What we did about it |
+|------------|----------------------|----------------------|
+| PLACES is model-based and uses ACS poverty among its inputs | Agreement between the rating and the outcome is partly built in, so it overstates how well the rating captures health need | Compared the rating with poverty alone; reported both correlations |
+| Tracts are not independent | The t-test's interval is too narrow and its p-value too small, by an unmeasured amount | Stated it; reported the effect size first and did not rest the conclusion on the p-value |
+| Outcome years (BRFSS 2022) differ from rating years (ACS 2020–2024) | Places that changed between the periods may be misjudged | Stated it |
+
+Examples of acceptable scoring-specification caveats: "Only about a third of
+the top-20% tracts are priority in at least 90% of simulated samples; tracts
+near the cutoff should be treated as a group, not ranked." "Priority tracts have
+higher modeled rates of chronic disease, but this does not show that the rating
+measures need for primary care." Any caveat a non-specialist could act on earns
+credit.
+
+## Grading notes
+
+- **Outcome chosen first,** with the expected direction recorded and kept, even
+  if wrong.
+- **Size first:** difference in percentage points leads; interval second; p last.
+  No "highly significant" as the headline.
+- **Hand SE matches `t.test()`**, and the sign of the difference matches the text.
+- **p-values reported correctly:** "p < 0.001", never "p = 0"; no "probability the
+  null is true" language.
+- **Power used to interpret,** not just reported: the team says what the
+  detectable difference implies about a significant (or non-significant) result.
+- **Multiple comparisons:** counts before and after Bonferroni; recognizes the
+  fishing problem; reads the direction of each measure.
+- **Circularity named:** the PLACES model uses ACS poverty; poverty-alone
+  comparison reported.
+- **Claims bounded:** "supports" and "cannot establish" both present; no causal
+  language; CDC's caution acknowledged; PLACES limits not called 95%.
+- **Reproducible:** the evidence script rebuilds `evidence_v01.csv`,
+  `outcome_test.csv`, `all_measures_tests.csv` and both figures; the brief
+  renders from saved files.
+- **Module 3 package complete:** Lab 3A outputs, `R/my_moe_proportion.R`, AI log
+  Entries 1 and 2, and the scoring-specification caveat.
+
+## Reference results (TN, ACS 2020–2024, PLACES 2024 release, example rating)
+
+From the rendered reference run (December 2026). Use it to sanity-check a
+team's output, not as an answer key: teams with other choices get other numbers.
+
+| Quantity | Reference value |
+|----------|-----------------|
+| PLACES tracts / measures / eligible measures | 1,682 / 40 / 30 |
+| Rated tracts in the comparison (priority / other) | 335 / 1,340 |
+| Rated tracts with no PLACES value | 2 (GEOIDs 47009980200, 47155980100; population 6 and 9) |
+| GHLTH: priority − other (95% CI) | 10.5 points (9.8 to 11.3) |
+| DIABETES | 5.0 points (4.5 to 5.5) |
+| BPHIGH | 7.3 points (6.5 to 8.1) |
+| COPD | 3.6 points (3.3 to 3.9) |
+| CHECKUP | 1.1 points (0.8 to 1.5) |
+| Spearman, rating score / poverty alone | GHLTH 0.80 / 0.76; DIABETES 0.67 / 0.61; BPHIGH 0.58 / 0.51; COPD 0.65 / 0.58; CHECKUP 0.09 / 0.06 |
+| Detectable difference, 80% power (n = 335, larger group SD) | GHLTH 1.45, DIABETES 0.94, BPHIGH 1.42, COPD 0.63, CHECKUP 0.65 points |
+| Same, if n were 33.5 (the what-if) | GHLTH 4.65, DIABETES 3.03, BPHIGH 4.55, COPD 2.03, CHECKUP 2.07 points |
+| Quintile medians, q1 to q5 | GHLTH 14.9 to 30.0; DIABETES 11.3 to 17.8; BPHIGH 33.6 to 43.9; COPD 6.7 to 13.2; CHECKUP 77.4, 77.2, 77.3, 77.4, 78.0 |
+| Significant at 0.05 / after Bonferroni (0.05/30) | 30 / 28 (HIGHCHOL and DEPRESSION drop) |
+| Measures lower in priority tracts | DENTAL, BINGE, COLON_SCREEN, CHOLSCREEN, MAMMOUSE, CANCER |
