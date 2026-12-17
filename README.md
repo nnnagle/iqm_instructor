@@ -69,7 +69,7 @@ Do not commit the key or ship it in a student package.
 ## Build
 
 ```sh
-Rscript build.R          # build all implemented labs (currently lab1a-lab5a)
+Rscript build.R          # build all implemented labs (currently lab1a-lab5b)
 Rscript build.R lab1a    # build one lab
 ```
 
@@ -123,4 +123,4 @@ lab: Lab 2A ships the analysis-ready tract table (`data/analytic.R`) and the HRS
 points (`data/hrsa.R`); Lab 3A ships the same estimates paired with their margins
 of error and a county metro-status lookup (`data/analytic_moe.R`); Lab 3B ships
 CDC PLACES tract estimates from data.cdc.gov (`data/places.R`; check for a newer
-release each year and update `PLACES_DATASET`). Labs 1B, 2B, 4A, 4B and 5A ship no data (Modules 4 and 5 reuse the Lab 2A, 3A and 3B files).
+release each year and update `PLACES_DATASET`). Labs 1B, 2B, 4A, 4B, 5A and 5B ship no data (Modules 4 and 5 reuse the Lab 2A, 3A and 3B files).

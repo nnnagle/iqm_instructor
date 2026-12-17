@@ -123,3 +123,17 @@ follows these where the documents disagree.
 - **The protocol-only AI stage is in Lab 5A:** students write the whole prompt
   and their own tests for `my_classification_metrics()` (Entry 3 of the AI log),
   against the reference `classification_metrics()` in `R/prediction_tools.R`.
+- **Lab 5B package:** package v1.0 = Rating v0.1 + Model 2 + logistic model v1;
+  file names keep their `v01`/`v1` names (the version lives in the documents).
+  Students write `run_all.R` themselves (four required jobs; building blocks in
+  the handout; `R/run_all_reference.R` is the fallback). Each script is sourced
+  with `local = new.env()`, so a script cannot use objects an earlier script
+  made but did not save (helper functions sourced inside scripts still go to the
+  global environment). The rebuild starts at the rating script, from
+  `data_raw/`; the Lab 1A–2A scripts and the Census API download are not rerun.
+  The handoff is a copy of the project with `data_processed/`, `figures/` and
+  `tables/` emptied, plus `reference_outputs/` holding one figure and one
+  result the team picks (documented in `metadata/reproduction_targets.md` so the
+  receiving team can produce them by running the team's code, without writing
+  any). The final source inventory and data dictionary move to `metadata/`; the
+  prediction model gets its own Mitchell model card.

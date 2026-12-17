@@ -109,7 +109,7 @@ if (length(unknown_flags) > 0) {
        "\nUsage: Rscript build.R [lab1a lab1b ...] [--overwrite]", call. = FALSE)
 }
 
-implemented_labs  <- c("lab1a", "lab1b", "lab2a", "lab2b", "lab3a", "lab3b", "lab4a", "lab4b", "lab5a")
+implemented_labs  <- c("lab1a", "lab1b", "lab2a", "lab2b", "lab3a", "lab3b", "lab4a", "lab4b", "lab5a", "lab5b")
 labs_needing_data <- c("lab1a")   # labs that draw on the canonical pinned data (ACS + tracts)
 labs <- if (length(lab_args) > 0) lab_args else implemented_labs
 

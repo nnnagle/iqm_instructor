@@ -1,0 +1,340 @@
+---
+title: "GEOG 415 — Lab 5B"
+subtitle: "Freeze, document, and hand off the project"
+format:
+  pdf:
+    toc: true
+    number-sections: true
+    geometry: margin=1in
+  html:
+    toc: true
+    number-sections: true
+execute:
+  eval: false
+  echo: true
+---
+
+# Where this lab fits
+
+Module 5 asks: **what question is this model answering?** This lab finishes
+Module 5 by asking a practical version of it: *could someone else answer it with
+your work, without you in the room?*
+
+In Lab 6A another team will open your project and try to run it. You will not be
+there to explain anything. Whatever they need must be in the folder: the data,
+the scripts, the order to run them, what each output means, and what the rating
+and models should and should not be used for. In Lab 6A you will do the same for
+another team's project.
+
+This lab adds almost no new analysis. It is about turning a project that works
+on *your* computer, in *your* R session, with *your* memory of what you did, into
+a **package** that works for a stranger.
+
+Three rules for the whole lab:
+
+- **Freeze first.** Decide which version you will defend, then stop changing it.
+  A package that is still changing cannot be checked.
+- **Test it as a stranger would.** The only proof that a package rebuilds is to
+  delete the outputs and rebuild them from a fresh session.
+- **Write for someone who cannot ask you.** If a step lives only in your head, it
+  is not in the package.
+
+## Discuss first (before any work)
+
+With your team, write one sentence each:
+
+1. A team you have never met sends you a folder and the message "run the
+   scripts". Name three things that could go wrong before you see a single
+   result.
+2. Name one use of your rating that a well-meaning person might try, but that
+   your evidence does not support.
+
+# Add this week's files to your project
+
+Same drag-in workflow as before. This week's `project_files.zip` contains
+templates for the package documents:
+
+- `metadata/README_template.md` — the structure for your final `README.md`.
+- `metadata/source_inventory.md` and `metadata/data_dictionary.md` — the final
+  versions of the inventory and dictionary you started in Lab 1B.
+- `metadata/model_card_prediction.md` — a second model card, for your Lab 5A
+  prediction model.
+- `metadata/reproduction_targets.md` — what the receiving team must reproduce.
+- `HANDOFF_CHECKLIST.md` — the checks to make before you hand off.
+- `R/run_all_reference.R` — a **reference** run-all script, to use only if your
+  own does not work (see "Write `run_all.R`").
+
+This lab uses no new data.
+
+# Freeze a version
+
+Your package will be **version 1.0**. It contains the rating, the models and the
+evidence as they stand at the end of this lab:
+
+- Rating v0.1 (Lab 2B, with any changes your team made since);
+- Model 2, the explanatory regression (Lab 4B);
+- the logistic prediction model v1 (Lab 5A).
+
+**Last call for changes.** If your team has decided to change something (a
+weight, an indicator, the outcome), do it now, *in the scripts*, and rebuild
+everything with `run_all.R` once you have written it. Do not change numbers by
+hand in a report or a table.
+
+**Keep the file names.** Files such as `rating_v01.csv` keep their names. The
+package version is recorded in the documents, not in the file names: renaming a
+file now would break every script and report that reads it.
+
+When the team agrees, add the freeze to `CHANGELOG.md`:
+
+```text
+## Lab 5B
+- Froze package v1.0 on [date]: Rating v0.1, Model 2, logistic prediction
+  model v1. Last changes before the freeze: [list them, or "none"].
+```
+
+After the freeze, change only what is broken (a bug, a wrong path, a mistake in a
+document), and record each fix in `CHANGELOG.md`.
+
+# Clean up the scripts
+
+## Which scripts rebuild the package?
+
+Your project has scripts from every lab. Not all of them are part of the
+rebuild:
+
+- **The rebuild starts with your rating script** (Lab 2B, e.g. `04_rating.R`).
+  Everything from there on reads only files in `data_raw/` and files that earlier
+  scripts saved: the rating, the uncertainty analysis, the evidence, the models
+  and the prediction.
+- **The Lab 1A–2A scripts are not rerun.** They were early exploration, and the
+  Lab 1B scripts download data from the Census API, which needs each user's own
+  key. The files you downloaded stay in `data_raw/`, and the source inventory
+  records where they came from. The README will say this.
+
+Make a list of the rebuild scripts, in order. Their numbers should match the
+order (`04_`, `05_`, ...). If they do not, rename the scripts now: nothing reads
+a script's name except `run_all.R`.
+
+## Check each script
+
+Open each rebuild script and check it against this list. Fix what fails.
+
+- **Relative paths only.** Every path starts at the project folder, e.g.
+  `"data_raw/tn_tracts.gpkg"`. No `C:/...`, no `/Users/...`, no `setwd()`.
+- **Loads what it uses.** Every package it uses is loaded with `library()` at the
+  top. Every helper function it uses is loaded with `source("R/...")`.
+- **Reads what it needs from files.** A script must not use an object that only
+  exists because an earlier script made it in your session. If it needs the
+  rating, it reads `data_processed/rating_v01.csv`.
+- **Saves what it makes.** Every figure, table or data file another script or a
+  report needs is saved to `figures/`, `tables/` or `data_processed/`.
+- **Runs without anyone watching.** No `install.packages()` (packages are listed
+  in the README instead) and no `View()`.
+- **Random steps have a seed.** The Lab 3A simulation fixes its own (the `seed`
+  argument of `simulate_rating()`), and the Lab 5A split has `set.seed()` before
+  it. Any other random step you added (the optional random forest, say) needs
+  `set.seed()` too.
+- **Choices are labelled.** Lines where the team made a choice (weights,
+  `max_missing`, the outcome, the cutoff) have a comment saying so.
+
+# Write `run_all.R`
+
+A **run-all script** rebuilds the whole package with one command. The receiving
+team will run it first, and you will use it to test your package.
+
+## What it must do
+
+Create a new script in the project folder (not in `R/`) and save it as
+`run_all.R`. It must:
+
+1. Create the folders `data_processed/`, `figures/` and `tables/` if they are
+   missing.
+2. Run each rebuild script, in order, **each in its own environment** (see
+   below).
+3. Save the R version and package versions to `metadata/session_info.txt`.
+4. Print how long the rebuild took.
+
+## The building blocks
+
+Each line below does one of those jobs. Your script will use them several times.
+
+```r
+dir.create("figures", showWarnings = FALSE)   # makes the folder if it is missing
+
+source("04_rating.R", local = new.env())      # runs a script in a new environment
+
+writeLines(capture.output(sessionInfo()), "metadata/session_info.txt")
+
+start <- Sys.time()                           # at the top ...
+Sys.time() - start                            # ... and at the end: time taken
+```
+
+**Why `local = new.env()`?** Normally `source()` puts every object a script
+creates into your workspace, where the *next* script can use it. That hides a
+mistake: a script that uses an object it never made or read works when you run
+everything in order, and fails for anyone who runs it on its own. With
+`local = new.env()` each script runs in its own new space, so an object made by
+one script is not there for the next. If a script was relying on one, the
+rebuild stops with an error that names the missing object, and you fix that
+script so it reads the file it needs.
+
+When a script fails, `run_all.R` stops at that script. Read the error, fix the
+script, and run `run_all.R` again from a fresh session.
+
+## The reference
+
+`R/run_all_reference.R` is a working run-all script. Write yours first. Then
+compare: does yours do all four jobs? If yours does not work and you cannot fix
+it, copy the reference to `run_all.R`, edit its list of scripts to match yours,
+and say so in `CHANGELOG.md`.
+
+You may use AI to help. If you do, add an entry to `metadata/ai_use_log.md`.
+
+# Test the package from a fresh start
+
+Running `run_all.R` in your working project proves little: every output is
+already there. The real test is to **delete the outputs and rebuild them**, in a
+copy of the project, as the receiving team will.
+
+1. **Make a handoff copy.** Close RStudio. In your file manager, copy the whole
+   project folder and name the copy `GEOG415_[TeamName]_v1.0`.
+2. **Empty the outputs in the copy.** Delete everything *inside*
+   `data_processed/`, `figures/` and `tables/` (keep the folders). In `report/`,
+   delete the rendered `.pdf` and `.html` files and any `_files` folders; keep
+   the `.qmd` files. Delete `.RData` and `.Rhistory` if you see them.
+3. **Open the copy.** Double-click the `.Rproj` file *in the copy*. Check that the
+   RStudio window title shows the copy's folder, not your working project.
+4. **Rebuild.** Restart R (Session → Restart R), then in the Console:
+
+   ```r
+   source("run_all.R")
+   ```
+
+5. **If it fails:** fix the problem in your **working project**, not in the copy.
+   Then delete the copy and start again from step 1. Repeat until the rebuild
+   runs from start to finish.
+6. **Check the results.** Every output the README lists should be back. Pick two
+   numbers (say, the score of the top-ranked tract and the test-set sensitivity)
+   and compare them with your working project. They should be identical. If they
+   are not, find out why before going on.
+7. **Render the prediction report** (`report/prediction_report.qmd`) in the copy.
+   Reports from Modules 1–2 may read files the rebuild does not make (for
+   example the Lab 1B data document reads `data_processed/analytic_v1.csv`).
+   Say which reports render from the rebuild in the README's "Known issues".
+
+Write down how long the rebuild took: the README needs it.
+
+**Best test of all:** a teammate who did not write the scripts runs steps 1–6 on
+their own computer.
+
+# Finish the documentation
+
+A stranger reads these documents before running anything. Write each one for
+someone who has R and RStudio, has never seen your project, and cannot ask you
+anything. Work in your working project; you will make a fresh handoff copy at
+the end.
+
+## README
+
+Copy `metadata/README_template.md` over your `README.md`, carry over anything
+from your old README that is still true, and fill in every `___`. Then delete
+`metadata/README_template.md`.
+
+The README opens with the **intended-use statement**: three to five sentences on
+what decision the rating can inform, for whom, at what geographic level, and what
+kind of evidence it is. Then list **at least three out-of-scope uses**, each one
+specific. Good out-of-scope uses come from your own evidence: a decision your
+rating cannot support, a scale it does not work at (a single household? one
+tract's change over time?), a kind of place where your models made the most
+errors.
+
+## Source inventory and data dictionary
+
+Your Lab 1B data document holds the first versions of these. The final versions
+go in `metadata/`, where `PROJECT_STRUCTURE.md` says a stranger will look:
+
+- `metadata/source_inventory.md`: one row for **every file in `data_raw/`**. For
+  the files the course gave you, record both the original source and the lab
+  you got it from.
+- `metadata/data_dictionary.md`: one row for **every variable the package
+  uses**, including the ones your scripts create (percentiles, score, priority,
+  your outcome, the prediction target, density, the predicted probability).
+
+Each template has one worked row. Leave the Lab 1B data document as it is: it is
+the record of Module 1.
+
+## Scoring specification
+
+Open `metadata/scoring_specification.md` (Lab 2B). Check it against your rating
+script line by line: inputs, directions, weights, the missing-data rule, the
+priority line. If they disagree, the script is what produces your results, so
+either the specification is wrong or the script has a bug: find out which, fix
+it, and record the fix. Update section 11 (Outputs) so it lists the files the
+rating script writes.
+
+## Model cards
+
+- **Model 2** (`metadata/model_card.md`, Lab 4B): read it once more against your
+  final tables. Every number must match.
+- **The prediction model** (`metadata/model_card_prediction.md`, new): fill it
+  in from your Lab 5A work. It follows the same nine sections as the Model 2
+  card, but this model makes a yes/no call with a threshold and was tested on
+  tracts it did not see, so sections 4 (Metrics) and 7 (Quantitative Analyses)
+  matter most.
+
+## The prediction report
+
+Finish `report/prediction_report.qmd` (Lab 5A) and render it to PDF. It is part
+of the Module 5 assignment.
+
+# Choose what the receiving team must reproduce
+
+In Lab 6A the receiving team will try to reproduce **one figure** and **one
+statistical result** from your package. They will not write code: your
+`run_all.R` makes both. Your instructions must be enough for them to run it and
+find each target.
+
+Choose targets that matter: a figure and a number your conclusions rest on, not
+the easiest ones. Each must be made by a script that `run_all.R` runs.
+
+Fill in `metadata/reproduction_targets.md`. Then create a folder
+`reference_outputs/` in your working project and copy your two targets into it:
+the figure, and the table that holds the result. These are what the receiving
+team compares theirs with.
+
+# Package and hand off
+
+1. **Make a fresh handoff copy** of your working project, now that the
+   documentation is done, exactly as in steps 1–2 of "Test the package from a
+   fresh start". Keep `reference_outputs/` (it is not an output folder).
+2. **Run the test once more** in this copy (steps 3–6). Then empty
+   `data_processed/`, `figures/` and `tables/` again: the receiving team rebuilds
+   them.
+3. **Work through `HANDOFF_CHECKLIST.md`** in the copy and tick each item.
+4. **Zip the copy.** On Windows: right-click the folder → Send to → Compressed
+   (zipped) folder. On macOS: right-click → Compress. Name the zip
+   `GEOG415_[TeamName]_v1.0.zip`.
+5. **Open the zip** somewhere else and check that it holds one folder with
+   everything in it.
+
+An empty folder may not survive zipping. That is why `run_all.R` creates the
+output folders itself.
+
+# What to turn in: the Module 5 assignment
+
+Module 5 has **one** assignment, the **Reproducible Model Package**, turned in
+now, at the end of Lab 5B. Turn in:
+
+- **`GEOG415_[TeamName]_v1.0.zip`**, the handoff package, containing:
+  - `run_all.R` and the rebuild scripts, with `R/` (including
+    `R/my_classification_metrics.R` from Lab 5A);
+  - `data_raw/`, with empty `data_processed/`, `figures/` and `tables/`;
+  - `README.md`, `CHANGELOG.md` and the ticked `HANDOFF_CHECKLIST.md`;
+  - in `metadata/`: the source inventory, data dictionary, scoring
+    specification, both model cards, reproduction targets, `session_info.txt`
+    and the AI-use log (with Entry 3 from Lab 5A);
+  - `reference_outputs/` with your two targets;
+  - the `report/` `.qmd` files.
+- **`report/prediction_report.qmd` rendered to PDF** (turned in separately).
+
+In Lab 6A your package goes to another team, and you receive theirs.
