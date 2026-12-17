@@ -1,0 +1,367 @@
+---
+title: "GEOG 415 — Lab 5B SOLUTION / TA answer key"
+subtitle: "Freeze, document, and hand off the project"
+format:
+  html:
+    toc: true
+execute:
+  eval: false     # set TRUE only after pointing `pkg` at an unzipped package
+  echo: true
+---
+
+<!--
+INSTRUCTOR / TA ONLY — not distributed to students.
+
+Lab 5B has little new analysis, so this key is mostly a guide to what a good
+package looks like and how to check one. It has:
+
+- model answers for "Discuss first";
+- a model run_all.R and the errors students will meet, with their causes;
+- the reference rebuild of the example project (DIABETES, example Rating v0.1);
+- worked examples of the package documents for the example team, every fact in
+  them checked against the course data build and the Lab 3B–5A keys;
+- a short TA procedure, with code, for checking a submitted package;
+- grading notes.
+
+Teams' packages hold their own choices, so their documents and numbers differ.
+-->
+
+## Discuss first: what to look for
+
+1. **Three things that could go wrong with a stranger's folder.** Good answers
+   are concrete: a path to someone else's computer (`C:/Users/...`); a package
+   that is not installed; scripts whose order is not written down; a script
+   that uses an object made earlier in the author's session; a file that was
+   edited by hand or never saved; a data file that needs a download and a
+   personal key; no way to tell whether your result matches theirs. Credit any
+   three that are specific.
+2. **A use the evidence does not support.** Strong answers come from the team's
+   own results, e.g. judging whether a clinic worked (PLACES estimates are
+   model-based, and CDC cautions against using them for program or policy
+   evaluation); ranking one tract's change from year to year (overlapping
+   5-year ACS periods); deciding for one household; trusting the rating equally
+   in every kind of place when Lab 5A showed the prediction model missed more of
+   the high-burden tracts outside metro areas.
+
+## Freeze
+
+What to look for in `CHANGELOG.md`: a dated "Lab 5B" entry naming package v1.0
+and its parts (Rating v0.1, Model 2, logistic model v1), the last changes made
+before the freeze (or "none"), and any fixes after it, one line each. Files keep
+their `v01` names.
+
+A team that changed its rating after Lab 5A must have rebuilt everything
+downstream: check that the numbers in the model cards and the prediction report
+match the rebuilt tables, not the old ones.
+
+## `run_all.R`
+
+### A model answer
+
+The reference (`R/run_all_reference.R`) is a full answer. A student version
+earns full credit if it does the four jobs: creates the three output folders,
+runs each rebuild script in order with `local = new.env()`, writes
+`metadata/session_info.txt`, and reports the time. Variations are fine: a vector
+of script names with a `for` loop, `message()` lines between scripts, no timing
+of individual scripts.
+
+```{r run-all}
+start <- Sys.time()
+
+dir.create("data_processed", showWarnings = FALSE)
+dir.create("figures",        showWarnings = FALSE)
+dir.create("tables",         showWarnings = FALSE)
+
+source("04_rating.R",      local = new.env())
+source("05_uncertainty.R", local = new.env())
+source("06_evidence.R",    local = new.env())
+source("07_model1.R",      local = new.env())
+source("08_model2.R",      local = new.env())
+source("09_prediction.R",  local = new.env())
+
+writeLines(capture.output(sessionInfo()), "metadata/session_info.txt")
+
+Sys.time() - start
+```
+
+Note for TAs: `local = new.env()` keeps each script's *objects* private, but a
+helper file that a script loads with `source("R/...")` is loaded into the
+global environment (`source()`'s default), so a later script could still use a
+helper it forgot to load. We checked this behavior directly. The script
+checklist in the handout ("loads what it uses") is what catches that case.
+
+### Errors students will meet
+
+The messages below are the ones R gave in our test project (R 4.3, readr,
+dplyr 1.1). Wording can differ slightly between package versions.
+
+| Message | Usual cause | Fix |
+|---------|-------------|-----|
+| `object 'rating_v01' not found` | The script used an object made by an earlier script in the session. `local = new.env()` exposes this. | Read the saved file at the top of the script. |
+| `'data_processed/rating_v01.csv' does not exist in current working directory` | The script that makes the file has not run yet (wrong order), did not save it, or the project was not opened through its `.Rproj`. | Fix the order or the save; open the `.Rproj`. |
+| `Cannot open file for writing: 'tables/...'` | The output folder does not exist (it was empty and lost in zipping). | `dir.create()` at the top of `run_all.R`. |
+| `there is no package called 'spdep'` | The package is not installed on this computer. | Install it once in the Console; list it in the README. Do not put `install.packages()` in a script. |
+| `Can't join x$GEOID with y$GEOID due to incompatible types` | An ID column was read as a number. | Read IDs as text (`col_types = ids`, as in every handout). |
+| A path such as `C:/Users/...` in an error | An absolute path. | Relative path from the project folder. |
+
+`ggsave()` into a missing folder: depending on the ggplot2 version, it either
+creates the folder (our test machine, ggplot2 3.4.4) or stops with an error.
+Creating the folders in `run_all.R` avoids the question.
+
+## The reference rebuild (example project)
+
+We copied the example project (the handout code for Labs 2B–5A, run with the
+example choices), deleted everything in `data_processed/`, `figures/` and
+`tables/`, and ran the reference `run_all.R` with `Rscript` (a fresh R
+process).
+
+- It ran with no errors, in about one minute on our test machine (machine
+  speed matters; expect a few minutes on a student laptop).
+- It rebuilt 9 files in `data_processed/`, 17 figures and 8 tables.
+- Every rebuilt `.csv` in `data_processed/` and `tables/` was byte-for-byte
+  identical to the original, including the Lab 3A simulation and the Lab 5A
+  split (both seeded).
+- One warning, harmless: `st_centroid assumes attributes are constant over
+  geometries` (from the Lab 2B need-vs-access step).
+
+If a team's rebuilt numbers differ from their working project, the usual causes
+are: a random step without a seed; a script that read a hand-edited file; or a
+working project that was never rebuilt after a change (so the *working* copy is
+the stale one).
+
+## Worked examples of the package documents
+
+The example team: DIABETES outcome; rating inputs poverty_rate,
+novehicle_rate, uninsured_pct and disability_pct with equal weights,
+`max_missing = 0`.
+
+### Intended-use statement (README)
+
+> Rating v0.1 ranks Tennessee census tracts by four indicators of need for
+> primary care (poverty, households without a vehicle, uninsurance and
+> disability), using the ACS 2020–2024 5-year estimates. It is meant to help a
+> state or regional health planner decide which tracts to look at first when
+> placing outreach or new primary-care capacity. It compares tracts with one
+> another; it does not measure access to existing care, and it does not show
+> what any program would change. Use it with local knowledge and with the
+> uncertainty results in Module 3.
+
+Out-of-scope uses (examples of the specific kind we want):
+
+- Judging whether a clinic or program worked: the outcome data are model-based
+  estimates, and CDC cautions against using them for program or policy
+  evaluation.
+- Ranking a single tract's change over time: the ACS values are 5-year
+  estimates with margins of error, and the rating is a percentile, so a tract
+  can move without anything changing on the ground.
+- Treating the priority list as equally reliable everywhere: in the Lab 5A
+  test set, the prediction model found 33 of 64 high-burden tracts in
+  metropolitan counties but 9 of 22 outside any CBSA.
+- Decisions about individual people or households: every value is a tract
+  summary.
+
+### Source inventory (rows the example team can fill in)
+
+| File in `data_raw/` | Original source | Vintage / release | URL or endpoint | How obtained |
+|---------------------|-----------------|-------------------|-----------------|--------------|
+| `tn_tract_analysis.csv` | U.S. Census Bureau, ACS 5-year: Detailed Tables (B01003, B17001, B08201) and Subject Tables (S2701, S0101, S1810) | 2020–2024 | `api.census.gov/data/2024/acs/acs5` and `.../acs5/subject` | Course file, Lab 2A |
+| `tn_county_metro.csv` | OMB metropolitan and micropolitan delineation (July 2023, Bulletin 23-01), as published by the Census Bureau | 2023 | `www2.census.gov/programs-surveys/metro-micro/geographies/reference-files/2023/delineation-files/list1_2023.xlsx` | Course file, Lab 3A |
+| `tn_tracts.gpkg` | U.S. Census Bureau cartographic boundary file, census tracts, 1:500,000 | 2024 | `www2.census.gov/geo/tiger/GENZ2024/shp/cb_2024_47_tract_500k.zip` | Course file, Lab 1A |
+| `tn_health_centers.gpkg` | HRSA, Health Center Service Delivery and Look-Alike Sites | as downloaded | `data.hrsa.gov/DataDownload/DD_Files/Health_Center_Service_Delivery_and_LookAlike_Sites.csv` | Course file, Lab 2A |
+
+(Access dates are the team's own: when they downloaded each lab's zip.) The
+PLACES row is the template's worked row. `tn_tract_moe.csv` comes from the same
+ACS tables as `tn_tract_analysis.csv`, with margins of error.
+
+### Data dictionary (rows checked against the Census variable labels)
+
+| Variable | Definition | Units | Universe / denominator | Source |
+|----------|------------|-------|------------------------|--------|
+| `novehicle_rate` | Share of households with no vehicle available | proportion, 0 to 1 | `households` (B08201_001) | ACS B08201_002 / B08201_001 |
+| `uninsured_pct` | Percent without health insurance | percent, 0 to 100 | Civilian noninstitutionalized population | ACS S2701_C05_001 |
+| `disability_pct` | Percent with a disability | percent, 0 to 100 | Total civilian noninstitutionalized population | ACS S1810_C03_001 |
+| `age65_pct` | Percent of the population aged 65 and over | percent, 0 to 100 | Total population | ACS S0101_C02_030 |
+| `value` (DIABETES) | Model-based estimate of diagnosed diabetes among adults | percent | Adults (crude prevalence) | CDC PLACES, 2024 release |
+| `high` | TRUE if `value` is at or above the 80th percentile of rated tracts (17.3%) | TRUE/FALSE | Rated tracts with a DIABETES value | `09_prediction.R` |
+| `log_density` | log10 of people per km² of land | log10 people per km² | — | `total_population` / (`land_area_m2` / 1,000,000) |
+
+Watch for: teams mixing proportions (0–1) and percents (0–100) without saying
+which; a definition copied from the variable name; no row for the variables the
+scripts create.
+
+### Prediction model card: the sections that matter most
+
+From the Lab 5A reference run (DIABETES, seed 415):
+
+- **Decision threshold:** "Flag the 20% of test tracts with the highest
+  predicted probability. We chose this over 0.5 because the outreach program
+  can reach about a fifth of tracts and a missed high-burden tract costs more
+  than a wasted visit. At 0.5 the model found 47 of 102 high-burden test tracts;
+  at the top-20% threshold, 52 (17 more false positives)."
+- **Evaluation data:** 503 test tracts (30% of 1,675 rated tracts with a
+  DIABETES value), 102 of them high-burden (20.3%).
+- **Training data:** 1,172 tracts, 20.2% high-burden. The model never saw the
+  test tracts.
+- **Overall results:** the model found 52 high-burden tracts and the rating's
+  priority list 53, both flagging 101 test tracts; precision 0.51 and 0.52.
+  "On this split the model does not improve on the rating."
+- **Unitary results:** found 33 of 64 high-burden test tracts in metropolitan
+  counties, 10 of 16 in micropolitan, 9 of 22 outside any CBSA.
+- **Uncertainty:** one split. In the 5A key, across 20 other seeds, the model
+  found between 4 fewer and 14 more high-burden tracts than the rating. A
+  strong card says a difference of a few tracts on one split is not evidence
+  that one method is better.
+
+### Reproduction targets
+
+Example choices that would earn full credit:
+
+- **Figure:** `figures/rating_map_v01.png`, made by `04_rating.R`: the map of
+  the priority rating. What should match: the same tracts in each class and the
+  same legend.
+- **Result:** the difference in mean DIABETES prevalence between priority and
+  other tracts, in `tables/outcome_test.csv` (one row; columns `difference`,
+  `ci_low`, `ci_high`), made by `06_evidence.R`. Our value: 5.05 percentage
+  points (4.55 to 5.54). A match: identical to two decimals.
+
+What makes targets weak: a figure the conclusions do not rest on; a result with
+no file, row and column; a result that the receiving team would have to compute
+themselves; no statement of what counts as a match.
+
+## Checking a submitted package (TA procedure)
+
+Do what the receiving team will do in Lab 6A, in this order. Unzip the package
+into a new, empty folder, then point `pkg` at it.
+
+```{r check-setup}
+library(tidyverse)
+pkg <- "~/grading/GEOG415_TeamName_v1.0"   # the unzipped package folder
+```
+
+**1. Are the required files there?**
+
+```{r check-files}
+required <- c("run_all.R", "README.md", "CHANGELOG.md", "HANDOFF_CHECKLIST.md",
+              "R/my_classification_metrics.R",
+              "metadata/source_inventory.md", "metadata/data_dictionary.md",
+              "metadata/scoring_specification.md", "metadata/model_card.md",
+              "metadata/model_card_prediction.md",
+              "metadata/reproduction_targets.md", "metadata/ai_use_log.md")
+
+tibble(file = required, present = file.exists(file.path(pkg, required))) |>
+  filter(!present)
+```
+
+**2. Are the output folders empty, and are the targets there?**
+
+```{r check-folders}
+folders <- c("data_processed", "figures", "tables", "reference_outputs")
+sapply(folders, function(f) length(list.files(file.path(pkg, f))))
+```
+
+The first three should be 0 (or missing: some zip tools drop empty folders,
+which `run_all.R` handles); `reference_outputs` should be at least 2.
+
+**3. Absolute paths, `setwd()` or installs in the code? A key anywhere?**
+
+```{r check-text}
+# Lines of `files` that match `pattern` (optionally skipping comment lines)
+find_lines <- function(files, pattern, skip_comments = FALSE) {
+  map(files, function(f) {
+    lines <- readLines(f, warn = FALSE)
+    hit   <- str_detect(lines, pattern)
+    if (skip_comments) hit <- hit & !str_detect(lines, "^\\s*#")
+    tibble(file = basename(f), line = which(hit), text = str_trunc(lines[hit], 70))
+  }) |> bind_rows()
+}
+
+code <- list.files(pkg, pattern = "\\.(R|qmd)$", recursive = TRUE, full.names = TRUE)
+find_lines(code, "[\"'][A-Za-z]:/|[\"']/Users/|setwd\\(|install\\.packages\\(",
+           skip_comments = TRUE)
+
+everything <- list.files(pkg, recursive = TRUE, full.names = TRUE, all.files = TRUE,
+                         pattern = "\\.(R|qmd|md|txt|csv|Renviron|Rhistory)$")
+find_lines(everything, "CENSUS_API_KEY=|[0-9a-f]{40}")
+```
+
+The first search looks in the scripts and reports for paths to someone's own
+computer, `setwd()` and `install.packages()`, skipping comment lines (the course
+helper files mention `install.packages()` in comments). The second looks in every text
+file, comments included, for a Census key: either a `CENSUS_API_KEY=` line or a 40-character
+hexadecimal string, the form of the key used to build the course data. **If a
+key turns up, do not copy it anywhere:** tell the team to remove it and to
+request a new key.
+
+**4. Does it rebuild in a fresh R process?**
+
+```{r check-rebuild}
+rscript <- file.path(R.home("bin"), "Rscript")
+owd <- setwd(path.expand(pkg))
+status <- system2(rscript, "run_all.R")
+setwd(owd)
+status   # 0 means run_all.R finished without an error
+```
+
+If it fails, the error names the script; the table of errors above gives the
+usual cause. Record it as the receiving team would: what broke, where, and
+whether the README would have let a stranger fix it.
+
+**5. Do the targets match?** Open `metadata/reproduction_targets.md`, follow its
+steps, and compare with `reference_outputs/`. Compare the figure by eye (image
+files can differ slightly between computers even when the map is the same).
+For the result:
+
+```{r check-result}
+ours   <- read_csv(file.path(pkg, "tables/outcome_test.csv"),
+                 show_col_types = FALSE)                       # rebuilt
+theirs <- read_csv(file.path(pkg, "reference_outputs/outcome_test.csv"),
+                   show_col_types = FALSE)                     # the team's copy
+all.equal(ours, theirs)
+```
+
+(Use the file the team names; `outcome_test.csv` is the example.)
+
+**6. Read the documents** with the grading notes below.
+
+## Grading notes
+
+- **Version frozen** and recorded (README, CHANGELOG), with post-freeze fixes
+  logged.
+- **Rebuilds from a fresh start:** `run_all.R` runs in a fresh R process from
+  the emptied package with no manual steps. This is the core of the
+  assignment: a package that does not rebuild cannot earn most of the credit,
+  however good the documents.
+- **`run_all.R`** does the four jobs; if the reference was used, the CHANGELOG
+  says so (no penalty for honest use).
+- **Scripts** pass the handout's checklist (no absolute paths, no installs, read
+  what they need from files, seeds, labelled choices).
+- **README** lets a stranger rebuild: requirements, steps, time, script order
+  with reads and writes, outputs, which scripts are not rerun and why, known
+  issues (including which reports render from the rebuild).
+- **Intended use:** a specific statement (decision, user, level, kind of
+  evidence) and at least three specific out-of-scope uses, ideally grounded in
+  the team's own evidence.
+- **Source inventory** covers every file in `data_raw/` with original source
+  and how obtained; **data dictionary** covers every variable used, including
+  created ones, with units.
+- **Scoring specification** matches the code.
+- **Model cards:** Model 2 numbers match the tables; the prediction card states
+  the threshold and why, the test set, results by metro status, and the
+  one-split caveat.
+- **Reproduction targets** matter to the conclusions, are made by `run_all.R`,
+  and are documented well enough to find (file, row, column) and judge (what
+  counts as a match). Copies are in `reference_outputs/`.
+- **Tidy and safe:** no API key anywhere; no `.RData`/`.Rhistory`; output
+  folders empty; one folder in the zip.
+- **Prediction report** (PDF) finished.
+
+## Reference results (example project)
+
+| Quantity | Reference value |
+|----------|-----------------|
+| Rebuild scripts | `04_rating.R` to `09_prediction.R` (6 scripts) |
+| Rebuild time | about 1 minute on our test machine |
+| Outputs rebuilt | 9 data files, 17 figures, 8 tables |
+| Rebuilt `.csv` files identical to the originals | all |
+| Warnings | one, harmless (`st_centroid` in Lab 2B) |
+| Example result target | DIABETES difference 5.05 points (4.55 to 5.54), `tables/outcome_test.csv` |
